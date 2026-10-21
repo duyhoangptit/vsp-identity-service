@@ -1,0 +1,88 @@
+graph TB
+    subgraph CLIENTS["Client"]
+        WEB["Web khach hang<br/>React + Mantine"]
+        APP["Mobile App<br/>Flutter hoac React Native"]
+        BO["Backoffice, POS, Ops<br/>nhan vien"]
+        PWV["Webview doi tac<br/>MoMo, GPBank, Techcombank"]
+    end
+
+    subgraph EDGE["Edge"]
+        NG["Nginx Ingress"]
+        GW["api-gateway<br/>verify JWT bang JWKS cache<br/>denylist cho route nhay cam va backoffice"]
+    end
+
+    subgraph IAMSVC["identity-service (BC-16) - 1 codebase, 3 deployment"]
+        AUTH["identity-auth<br/>login, MFA, OTP, social,<br/>passkey, device key"]
+        TOKEN["identity-token<br/>refresh, revoke, JWKS"]
+        ADM["identity-admin<br/>SSO nhan vien, RBAC va ABAC,<br/>policy, job vong doi tai khoan"]
+    end
+
+    subgraph IAMDATA["Du lieu Identity"]
+        PGIAM[("PG-IDENTITY<br/>schema identity")]
+        REDIS[("Redis Identity<br/>session, refresh family, denylist,<br/>OTP, rate limit, challenge")]
+    end
+
+    subgraph IDP["IdP ben ngoai"]
+        AK["authentik"]
+        ENTRA["Entra ID"]
+        SOC["Google, Facebook, Apple"]
+        VNEID["VNeID"]
+        PIDP["OIDC cua doi tac"]
+    end
+
+    subgraph PLAT["Dich vu nen tang va nghiep vu"]
+        VAULT["Vault<br/>KEK, khoa ky JWT"]
+        NOTI["notification-service<br/>BC-17"]
+        KAFKA{{"Kafka"}}
+        AUDIT["audit BC-21"]
+        PASS["passenger BC-08<br/>ho so, consent, KYC, CCCD"]
+        PAY["payment-service va vi<br/>giai doan sau"]
+        CORE["ticket-core va cac service nghiep vu"]
+        JOB["job-service BC-19"]
+    end
+
+    WEB --> NG
+    APP --> NG
+    BO --> NG
+    PWV --> NG
+    NG --> GW
+
+    GW -- "/api/v1/auth/login, register, otp, social, passkey" --> AUTH
+    GW -- "/api/v1/auth/refresh, logout" --> TOKEN
+    GW -- "/backoffice/v1/auth, /api/v1/admin" --> ADM
+    GW -- "X-User-Id, X-Channel-Id, X-Branch-Id" --> CORE
+    GW -. "MGET denylist jti, sid, uid" .-> REDIS
+
+    AUTH --> REDIS
+    AUTH --> PGIAM
+    TOKEN --> REDIS
+    TOKEN --> PGIAM
+    ADM --> PGIAM
+    ADM --> REDIS
+
+    AUTH -. "OIDC, id_token" .-> SOC
+    AUTH -. "OIDC" .-> VNEID
+    AUTH -. "OIDC webview" .-> PIDP
+    ADM -- "Authorization Code + PKCE" --> AK
+    AK -. "federate, MFA" .-> ENTRA
+
+    AUTH -- "gui OTP" --> NOTI
+    AUTH -- "outbox" --> KAFKA
+    TOKEN -- "outbox" --> KAFKA
+    ADM -- "outbox" --> KAFKA
+    KAFKA -- "identity.auth.*, identity.user.*, identity.role.*" --> AUDIT
+    KAFKA -- "canh bao bao mat" --> NOTI
+    KAFKA -- "identity.user.registered.v1, khong chua PII" --> PASS
+    PASS -. "mTLS, lay SDT va email mot lan" .-> AUTH
+    PAY -. "xin challenge giao dich, xac minh assertion bang JWKS" .-> AUTH
+    KAFKA -- "pos.shift.closed.v1 thu hoi phien POS" --> ADM
+    KAFKA -- "passenger.pii.erased.v1" --> ADM
+
+    TOKEN -- "ky JWT" --> VAULT
+    ADM -- "xoay khoa" --> VAULT
+    JOB -- "disable 90 ngay, recertify, purge" --> ADM
+
+    style IAMSVC fill:#e8f4ff,stroke:#1971c2,stroke-width:2px
+    style GW fill:#fff3bf,stroke:#e8590c,stroke-width:2px
+    style IAMDATA fill:#ffe3e3,stroke:#e03131
+    style IDP fill:#f3f0ff,stroke:#6741d9

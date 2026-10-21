@@ -1,0 +1,221 @@
+package vn.hsr.ticket.identity.account.application;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Optional;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import vn.hsr.ticket.identity.account.api.AccountApi;
+import vn.hsr.ticket.identity.account.api.AccountView;
+import vn.hsr.ticket.identity.account.api.ConsentAcceptance;
+import vn.hsr.ticket.identity.account.api.ContactsAccessedPayload;
+import vn.hsr.ticket.identity.account.api.ContactsView;
+import vn.hsr.ticket.identity.account.api.RegisterCustomerCommand;
+import vn.hsr.ticket.identity.account.api.UserDisabledPayload;
+import vn.hsr.ticket.identity.account.api.UserRegisteredPayload;
+import vn.hsr.ticket.identity.account.domain.ConsentCatalogPort;
+import vn.hsr.ticket.identity.account.domain.AccountStatus;
+import vn.hsr.ticket.identity.account.domain.ConsentPurpose;
+import vn.hsr.ticket.identity.account.domain.IdentifierType;
+import vn.hsr.ticket.identity.account.api.PhoneNumber;
+import vn.hsr.ticket.identity.account.domain.UserAccount;
+import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
+import vn.hsr.ticket.identity.account.domain.UserIdentifier;
+import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.session.api.SessionApi;
+import vn.hsr.ticket.identity.policy.api.TenantView;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
+import vn.hsr.ticket.identity.shared.kernel.Topics;
+import vn.hsr.ticket.identity.shared.kernel.Ulid;
+import vn.hsr.ticket.identity.shared.port.OutboxPort;
+import vn.hsr.ticket.identity.shared.port.PiiCipherPort;
+import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
+
+/** Use case của module account: đăng ký khách, tra cứu theo định danh, ghi nhận đăng nhập. */
+public class AccountService implements AccountApi {
+
+    static final String PHONE_CONTEXT = "identifier:phone";
+    static final int MAX_CONSENTS = 20;
+    private static final Pattern CONSENT_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
+
+    private final UserAccountRepository repository;
+    private final TenantApi tenants;
+    private final PiiCipherPort cipher;
+    private final ConsentCatalogPort consentCatalog;
+    private final OutboxPort outbox;
+    private final UnitOfWorkPort unitOfWork;
+    private final SessionApi sessions;
+    private final Clock clock;
+
+    public AccountService(UserAccountRepository repository, TenantApi tenants, PiiCipherPort cipher,
+                          ConsentCatalogPort consentCatalog, OutboxPort outbox, UnitOfWorkPort unitOfWork,
+                          SessionApi sessions, Clock clock) {
+        this.repository = repository;
+        this.tenants = tenants;
+        this.cipher = cipher;
+        this.consentCatalog = consentCatalog;
+        this.outbox = outbox;
+        this.unitOfWork = unitOfWork;
+        this.sessions = sessions;
+        this.clock = clock;
+    }
+
+    @Override
+    public List<ConsentAcceptance> validateConsents(List<ConsentAcceptance> submitted) {
+        List<ConsentAcceptance> items = submitted == null ? List.of() : submitted;
+        if (items.size() > MAX_CONSENTS) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED);
+        }
+        Set<String> seen = new HashSet<>();
+        for (ConsentAcceptance item : items) {
+            if (item == null || item.purposeCode() == null || !CONSENT_CODE.matcher(item.purposeCode()).matches()
+                    || !seen.add(item.purposeCode())) {
+                throw new DomainException(IdentityError.VALIDATION_FAILED);
+            }
+        }
+        Map<String, ConsentPurpose> catalog = new HashMap<>();
+        consentCatalog.activePurposes().forEach(p -> catalog.put(p.code(), p));
+        for (ConsentAcceptance item : items) {
+            ConsentPurpose purpose = catalog.get(item.purposeCode());
+            if (purpose == null) {
+                throw new DomainException(IdentityError.VALIDATION_FAILED);
+            }
+            if (!purpose.policyVersion().equals(item.policyVersion())) {
+                throw new DomainException(IdentityError.CONSENT_REQUIRED);
+            }
+        }
+        if (catalog.values().stream().anyMatch(p -> p.required() && !seen.contains(p.code()))) {
+            throw new DomainException(IdentityError.CONSENT_REQUIRED);
+        }
+        Instant now = clock.instant();
+        return items.stream().map(i -> new ConsentAcceptance(i.purposeCode(), i.policyVersion(), now)).toList();
+    }
+
+    @Override
+    public AccountView registerCustomer(RegisterCustomerCommand command) {
+        TenantView tenant = tenants.requireByCode(command.tenantCode());
+        PhoneNumber phone = PhoneNumber.parse(command.phone());
+        byte[] hash = cipher.blindIndex(PHONE_CONTEXT, phone.e164());
+
+        return unitOfWork.execute(() -> {
+            if (repository.findByIdentifier(tenant.id(), IdentifierType.PHONE, hash).isPresent()) {
+                throw new DomainException(IdentityError.IDENTIFIER_EXISTS);
+            }
+            var now = clock.instant();
+            PiiCipherPort.EncryptedValue encrypted = cipher.encrypt(phone.e164());
+            UserIdentifier identifier = UserIdentifier.verified(Ulid.next(clock), IdentifierType.PHONE, hash,
+                    encrypted.ciphertext(), encrypted.keyVersion(), true, now);
+            UserAccount account = UserAccount.registerWithVerifiedPhone(Ulid.next(clock), tenant.id(), identifier, now);
+            UserAccount saved = repository.save(account);
+
+            List<ConsentAcceptance> consents = validateConsents(command.consents());
+            outbox.append(OutboxPort.OutboxMessage.of("UserAccount", saved.id().toString(), Topics.USER_REGISTERED,
+                    "UserRegistered", new UserRegisteredPayload(saved.id(), tenant.code(), command.channel(),
+                            command.deviceRef(), command.requestId(), IdentifierType.PHONE.name(), now, consents)));
+            return toView(saved);
+        });
+    }
+
+    @Override
+    public Optional<AccountView> findByPhone(String tenantCode, String phone) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        byte[] hash = cipher.blindIndex(PHONE_CONTEXT, PhoneNumber.parse(phone).e164());
+        return repository.findByIdentifier(tenant.id(), IdentifierType.PHONE, hash).map(AccountService::toView);
+    }
+
+    @Override
+    public Optional<AccountView> findById(UUID userId) {
+        return repository.findById(userId).map(AccountService::toView);
+    }
+
+    @Override
+    public String identifierKey(String tenantCode, String phone) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        byte[] hash = cipher.blindIndex(PHONE_CONTEXT, PhoneNumber.parse(phone).e164());
+        return tenant.id() + ":" + HexFormat.of().formatHex(hash);
+    }
+
+    @Override
+    public AccountView createFederatedAccount(String tenantCode) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        return toView(repository.save(UserAccount.registerFederated(Ulid.next(clock), tenant.id(), clock.instant())));
+    }
+
+    @Override
+    public String identifierKeyOf(UUID userId) {
+        UserAccount account = repository.findById(userId)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+        UserIdentifier phone = account.identifiers().stream()
+                .filter(i -> i.type() == IdentifierType.PHONE && i.valueHash() != null)
+                .min((a, b) -> Boolean.compare(b.isPrimary(), a.isPrimary()))
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+        return account.tenantId() + ":" + HexFormat.of().formatHex(phone.valueHash());
+    }
+
+    @Override
+    public void recordLogin(UUID userId) {
+        unitOfWork.run(() -> repository.findById(userId).ifPresent(account -> {
+            if (account.recordLogin(clock.instant())) {
+                repository.save(account);
+            }
+        }));
+    }
+
+    @Override
+    public void disable(UUID userId, String reason, UUID disabledBy) {
+        if (userId.equals(disabledBy)) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Không thể tự vô hiệu hoá chính mình");
+        }
+        unitOfWork.run(() -> {
+            UserAccount account = repository.findById(userId)
+                    .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+            account.disable(reason);
+            repository.save(account);
+            // Token đã cấp còn sống tới 15 phút: thu hồi phiên và đặt mốc uid để chặn ngay (mục 5.3).
+            sessions.revokeAll(userId, "ACCOUNT_DISABLED");
+            outbox.append(OutboxPort.OutboxMessage.of("UserAccount", userId.toString(), Topics.USER_DISABLED,
+                    "UserDisabled", new UserDisabledPayload(userId, disabledBy, clock.instant())));
+        });
+    }
+
+    @Override
+    public void enable(UUID userId) {
+        unitOfWork.run(() -> {
+            UserAccount account = repository.findById(userId)
+                    .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+            account.enable();
+            repository.save(account);
+        });
+    }
+
+    @Override
+    public ContactsView contactsOf(UUID userId, String caller) {
+        UserAccount account = repository.findById(userId).filter(a -> a.status() != AccountStatus.DELETED)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+        String phone = decryptPrimary(account, IdentifierType.PHONE);
+        String email = decryptPrimary(account, IdentifierType.EMAIL);
+        unitOfWork.run(() -> outbox.append(OutboxPort.OutboxMessage.of("UserAccount", userId.toString(),
+                Topics.CONTACTS_ACCESSED, "ContactsAccessed",
+                new ContactsAccessedPayload(userId, caller, clock.instant()))));
+        return new ContactsView(userId, phone, email);
+    }
+
+    private String decryptPrimary(UserAccount account, IdentifierType type) {
+        return account.identifiers().stream()
+                .filter(i -> i.type() == type && i.valueEnc() != null && i.deletedAt() == null)
+                .min((a, b) -> Boolean.compare(b.isPrimary(), a.isPrimary()))
+                .map(i -> cipher.decrypt(i.valueEnc(), i.encKeyVersion()))
+                .orElse(null);
+    }
+
+    private static AccountView toView(UserAccount account) {
+        return new AccountView(account.id(), account.tenantId(), account.status().name());
+    }
+}

@@ -1,0 +1,32 @@
+package vn.hsr.ticket.identity.session.api;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface SessionApi {
+
+    SessionView open(OpenSessionCommand command);
+
+    /** @return phiên còn hiệu lực, rỗng nếu đã thu hồi hoặc hết hạn. */
+    Optional<SessionView> findActive(UUID sessionId);
+
+    /** Thu hồi một phiên, đưa vào denylist và phát {@code identity.session.revoked.v1}. Idempotent. */
+    void revoke(UUID sessionId, String reason);
+
+    /** Mốc thu hồi theo người dùng (token có {@code iat <= mốc} bị từ chối), rỗng nếu chưa có hoặc đã hết hạn. */
+    Optional<Instant> userRevokedSince(UUID userId);
+
+    /**
+     * Token có bị thu hồi không: phiên nằm trong denylist, hoặc {@code issuedAt} không sau mốc thu hồi theo người
+     * dùng ({@code iat <= mốc}). Chỉ đọc Redis, dùng cho mọi request cần xác thực.
+     */
+    boolean isTokenRevoked(UUID sessionId, UUID userId, Instant issuedAt);
+
+    /** Các phiên còn hiệu lực của người dùng, mới nhất trước. */
+    List<SessionView> listActive(UUID userId);
+
+    /** Thu hồi mọi phiên của người dùng (đổi mật khẩu, khoá tài khoản, nghi ngờ lộ token). */
+    void revokeAll(UUID userId, String reason);
+}

@@ -1,0 +1,356 @@
+package vn.hsr.ticket.identity;
+
+import vn.hsr.ticket.identity.shared.infrastructure.config.IdentityProperties;
+
+import java.time.Clock;
+import java.time.Duration;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+import vn.hsr.ticket.identity.account.application.AccountService;
+import vn.hsr.ticket.identity.account.domain.ConsentCatalogPort;
+import vn.hsr.ticket.identity.account.domain.ConsentPurpose;
+import vn.hsr.ticket.identity.account.infrastructure.client.CachingConsentCatalog;
+import vn.hsr.ticket.identity.account.infrastructure.client.HttpConsentCatalog;
+import vn.hsr.ticket.identity.account.infrastructure.client.StaticConsentCatalog;
+import vn.hsr.ticket.identity.auth.domain.RegistrationTicketPort;
+import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisRegistrationTicketStore;
+import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
+import vn.hsr.ticket.identity.account.infrastructure.persistence.JdbcUserAccountRepository;
+import vn.hsr.ticket.identity.auth.api.AuthApi;
+import vn.hsr.ticket.identity.auth.application.AuthService;
+import vn.hsr.ticket.identity.mfa.api.MfaApi;
+import vn.hsr.ticket.identity.mfa.application.OtpService;
+import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
+import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
+import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
+import vn.hsr.ticket.identity.mfa.infrastructure.client.LoggingOtpSender;
+import vn.hsr.ticket.identity.mfa.infrastructure.redis.RedisOtpStore;
+import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.application.TenantQueryService;
+import vn.hsr.ticket.identity.policy.domain.TenantRepository;
+import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantRepository;
+import vn.hsr.ticket.identity.rbac.api.RbacApi;
+import vn.hsr.ticket.identity.rbac.application.RbacService;
+import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
+import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
+import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRbacRepository;
+import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleRepository;
+import vn.hsr.ticket.identity.account.api.AccountApi;
+import vn.hsr.ticket.identity.federation.api.FederationApi;
+import vn.hsr.ticket.identity.federation.application.FederationService;
+import vn.hsr.ticket.identity.federation.domain.FederationRepository;
+import vn.hsr.ticket.identity.federation.infrastructure.persistence.JdbcFederationRepository;
+import vn.hsr.ticket.identity.staffbroker.api.StaffBrokerApi;
+import vn.hsr.ticket.identity.staffbroker.application.StaffBrokerService;
+import vn.hsr.ticket.identity.staffbroker.domain.GroupRoleMappingRepository;
+import vn.hsr.ticket.identity.staffbroker.domain.OidcClientPort;
+import vn.hsr.ticket.identity.staffbroker.domain.SsoStorePort;
+import vn.hsr.ticket.identity.staffbroker.domain.StaffProfileRepository;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.oidc.NimbusOidcClient;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcGroupRoleMappingRepository;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcStaffProfileRepository;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.redis.RedisSsoStore;
+import vn.hsr.ticket.identity.auth.domain.KnownDevicePort;
+import vn.hsr.ticket.identity.auth.domain.MfaChallengeStorePort;
+import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisKnownDevices;
+import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisMfaChallengeStore;
+import vn.hsr.ticket.identity.credential.api.CredentialApi;
+import vn.hsr.ticket.identity.credential.application.CredentialService;
+import vn.hsr.ticket.identity.credential.domain.CredentialRepository;
+import vn.hsr.ticket.identity.credential.domain.LoginThrottlePort;
+import vn.hsr.ticket.identity.credential.domain.PasswordHasherPort;
+import vn.hsr.ticket.identity.credential.infrastructure.persistence.JdbcCredentialRepository;
+import vn.hsr.ticket.identity.credential.infrastructure.redis.RedisLoginThrottle;
+import vn.hsr.ticket.identity.credential.infrastructure.security.Argon2PasswordHasher;
+import vn.hsr.ticket.identity.session.api.SessionApi;
+import vn.hsr.ticket.identity.session.application.SessionService;
+import vn.hsr.ticket.identity.session.domain.SessionDenylistPort;
+import vn.hsr.ticket.identity.session.domain.SessionRepository;
+import vn.hsr.ticket.identity.session.infrastructure.persistence.JdbcSessionRepository;
+import vn.hsr.ticket.identity.session.infrastructure.redis.RedisSessionDenylist;
+import vn.hsr.ticket.identity.shared.infrastructure.outbox.JdbcOutboxAdapter;
+import vn.hsr.ticket.identity.shared.infrastructure.outbox.OutboxRelay;
+import vn.hsr.ticket.identity.shared.infrastructure.security.AesGcmPiiCipher;
+import vn.hsr.ticket.identity.shared.infrastructure.security.RedisRateLimiter;
+import vn.hsr.ticket.identity.shared.infrastructure.tx.SpringUnitOfWork;
+import vn.hsr.ticket.identity.shared.port.OutboxPort;
+import vn.hsr.ticket.identity.shared.port.PiiCipherPort;
+import vn.hsr.ticket.identity.shared.port.RateLimiterPort;
+import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
+import vn.hsr.ticket.identity.token.api.TokenApi;
+import vn.hsr.ticket.identity.token.application.TokenService;
+import vn.hsr.ticket.identity.token.domain.AccessTokenIssuerPort;
+import vn.hsr.ticket.identity.token.domain.RefreshTokenStorePort;
+import vn.hsr.ticket.identity.token.infrastructure.jwt.LocalSigningKeyProvider;
+import vn.hsr.ticket.identity.token.infrastructure.jwt.NimbusAccessTokenIssuer;
+import vn.hsr.ticket.identity.token.infrastructure.jwt.SigningKeyProvider;
+import vn.hsr.ticket.identity.token.infrastructure.redis.RedisRefreshTokenStore;
+
+/**
+ * Nơi duy nhất ghép port với adapter và tạo use case. Domain/application không có annotation Spring (AU-xx),
+ * nên bean được khai báo tường minh ở đây thay vì quét component.
+ * TODO(deployment-profile): tách identity-auth / identity-token / identity-admin bằng profile (CLAUDE.md mục 3).
+ */
+@Configuration
+public class IdentityBeans {
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    UnitOfWorkPort unitOfWork(TransactionTemplate template) {
+        return new SpringUnitOfWork(template);
+    }
+
+    @Bean
+    PiiCipherPort piiCipher(IdentityProperties props) {
+        return new AesGcmPiiCipher(props.pii().encryptionKeyBase64(), props.pii().blindIndexKeyBase64(),
+                props.pii().keyVersion());
+    }
+
+    @Bean
+    RateLimiterPort rateLimiter(StringRedisTemplate redis, Clock clock,
+                                @Value("${identity.rate-limit.expected-instances:1}") int expectedInstances,
+                                @Value("${identity.rate-limit.max-local-keys:100000}") int maxLocalKeys) {
+        return new RedisRateLimiter(redis, clock, expectedInstances, maxLocalKeys);
+    }
+
+    @Bean
+    OutboxPort outbox(JdbcClient jdbc, JsonMapper json, Clock clock) {
+        return new JdbcOutboxAdapter(jdbc, json, clock);
+    }
+
+    @Bean
+    OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx) {
+        return new OutboxRelay(jdbc, kafka, tx);
+    }
+
+    // ---- policy
+    @Bean
+    TenantRepository tenantRepository(JdbcClient jdbc) {
+        return new JdbcTenantRepository(jdbc);
+    }
+
+    @Bean
+    TenantApi tenantApi(TenantRepository repository, Clock clock) {
+        return new TenantQueryService(repository, clock, Duration.ofSeconds(60));
+    }
+
+    // ---- account
+    @Bean
+    UserAccountRepository userAccountRepository(JdbcClient jdbc) {
+        return new JdbcUserAccountRepository(jdbc);
+    }
+
+    @Bean
+    AccountService accountApi(UserAccountRepository repository, TenantApi tenants, PiiCipherPort cipher,
+                              ConsentCatalogPort consentCatalog, OutboxPort outbox, UnitOfWorkPort uow,
+                              SessionApi sessions, Clock clock) {
+        return new AccountService(repository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock);
+    }
+
+    @Bean
+    ConsentCatalogPort consentCatalog(IdentityProperties props, Clock clock) {
+        var passenger = props.passenger();
+        if (passenger != null && passenger.baseUrl() != null && !passenger.baseUrl().isBlank()) {
+            // TODO(mtls): gắn SSL bundle của service để gọi passenger bằng mTLS (CLAUDE.md mục 8.3).
+            var factory = new SimpleClientHttpRequestFactory();
+            factory.setConnectTimeout(Duration.ofSeconds(1));
+            factory.setReadTimeout(Duration.ofSeconds(2));
+            RestClient client = RestClient.builder().baseUrl(passenger.baseUrl()).requestFactory(factory).build();
+            return new CachingConsentCatalog(new HttpConsentCatalog(client), clock, Duration.ofMinutes(5),
+                    Duration.ofHours(1));
+        }
+        if (passenger != null && passenger.consents() != null && !passenger.consents().isEmpty()) {
+            return new StaticConsentCatalog(passenger.consents().stream()
+                    .map(p -> new ConsentPurpose(p.code(), p.required(), p.policyVersion())).toList());
+        }
+        throw new IllegalStateException(
+                "Thiếu identity.passenger.base-url (hoặc identity.passenger.consents cho local): không có danh mục consent");
+    }
+
+    // ---- mfa
+    @Bean
+    OtpStorePort otpStore(StringRedisTemplate redis) {
+        return new RedisOtpStore(redis);
+    }
+
+    @Bean
+    OtpSenderPort otpSender(IdentityProperties props) {
+        if (props.sms() == null || "log".equals(props.sms().provider())) {
+            return new LoggingOtpSender();
+        }
+        throw new IllegalStateException("Nhà cung cấp SMS chưa được cài đặt: " + props.sms().provider());
+    }
+
+    @Bean
+    MfaApi mfaApi(OtpStorePort store, OtpSenderPort sender, PiiCipherPort cipher, RateLimiterPort limiter,
+                  IdentityProperties props, Clock clock) {
+        OtpPolicy d = OtpPolicy.defaults();
+        int maxAttempts = props.otp() != null && props.otp().maxAttempts() != null
+                ? props.otp().maxAttempts() : d.maxAttempts();
+        Duration ttl = props.otp() != null && props.otp().ttl() != null ? props.otp().ttl() : d.ttl();
+        return new OtpService(store, sender, cipher, limiter, new OtpPolicy(d.length(), ttl, maxAttempts,
+                d.resendCooldown(), d.maxSendsPerHour(), d.lockDuration()), clock);
+    }
+
+    // ---- session
+    @Bean
+    SessionRepository sessionRepository(JdbcClient jdbc) {
+        return new JdbcSessionRepository(jdbc);
+    }
+
+    @Bean
+    SessionDenylistPort sessionDenylist(StringRedisTemplate redis) {
+        return new RedisSessionDenylist(redis);
+    }
+
+    @Bean
+    SessionApi sessionApi(SessionRepository repository, SessionDenylistPort denylist, OutboxPort outbox,
+                          UnitOfWorkPort uow, Clock clock) {
+        return new SessionService(repository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL);
+    }
+
+    // ---- token
+    @Bean
+    SigningKeyProvider signingKeyProvider(IdentityProperties props) {
+        // TODO(vault): đọc khoá từ Vault. Hiện chỉ có khoá sinh lúc khởi động, không dùng cho môi trường thật.
+        return new LocalSigningKeyProvider(props.jwt() != null && props.jwt().keyId() != null
+                ? props.jwt().keyId() : "local-1");
+    }
+
+    @Bean
+    AccessTokenIssuerPort accessTokenIssuer(SigningKeyProvider keys) {
+        return new NimbusAccessTokenIssuer(keys);
+    }
+
+    @Bean
+    RefreshTokenStorePort refreshTokenStore(StringRedisTemplate redis, JsonMapper json) {
+        return new RedisRefreshTokenStore(redis, json);
+    }
+
+    @Bean
+    TokenApi tokenApi(AccessTokenIssuerPort issuer, RefreshTokenStorePort store, SessionApi sessions,
+                      TenantApi tenants, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new TokenService(issuer, store, sessions, tenants, outbox, uow, clock);
+    }
+
+    // ---- credential
+    @Bean
+    CredentialRepository credentialRepository(JdbcClient jdbc) {
+        return new JdbcCredentialRepository(jdbc);
+    }
+
+    @Bean
+    PasswordHasherPort passwordHasher() {
+        return new Argon2PasswordHasher();
+    }
+
+    @Bean
+    LoginThrottlePort loginThrottle(StringRedisTemplate redis) {
+        return new RedisLoginThrottle(redis);
+    }
+
+    /** {@code hash-concurrency}: số lần băm Argon2id đồng thời tối đa mỗi pod (mặc định bằng số core). */
+    @Bean
+    CredentialApi credentialApi(CredentialRepository repository, PasswordHasherPort hasher, LoginThrottlePort throttle,
+                                UnitOfWorkPort uow, Clock clock,
+                                @Value("${identity.credential.hash-concurrency:0}") int hashConcurrency) {
+        int permits = hashConcurrency > 0 ? hashConcurrency : Runtime.getRuntime().availableProcessors();
+        return new CredentialService(repository, hasher, throttle, uow, clock, permits);
+    }
+
+    // ---- auth
+    @Bean
+    AuthApi authApi(AccountService accounts, MfaApi mfa, CredentialApi credentials, SessionApi sessions, TokenApi tokens, TenantApi tenants,
+                    RateLimiterPort limiter, RegistrationTicketPort tickets, MfaChallengeStorePort mfaChallenges,
+                    KnownDevicePort devices, OutboxPort outbox, UnitOfWorkPort uow,
+                    Clock clock) {
+        return new AuthService(accounts, mfa, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
+    }
+
+    @Bean
+    MfaChallengeStorePort mfaChallengeStore(StringRedisTemplate redis) {
+        return new RedisMfaChallengeStore(redis);
+    }
+
+    @Bean
+    KnownDevicePort knownDevices(StringRedisTemplate redis) {
+        return new RedisKnownDevices(redis);
+    }
+
+    @Bean
+    RegistrationTicketPort registrationTicketStore(StringRedisTemplate redis) {
+        return new RedisRegistrationTicketStore(redis);
+    }
+
+    // ---- rbac
+    @Bean
+    RoleRepository roleRepository(JdbcClient jdbc) {
+        return new JdbcRoleRepository(jdbc);
+    }
+
+    @Bean
+    RbacRepository rbacRepository(JdbcClient jdbc, JsonMapper json) {
+        return new JdbcRbacRepository(jdbc, json);
+    }
+
+    @Bean
+    RbacApi rbacApi(RoleRepository roles, RbacRepository repository, TenantApi tenants, SessionApi sessions,
+                    AccountApi accounts, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new RbacService(roles, repository, tenants, sessions, accounts, outbox, uow, clock);
+    }
+
+    // ---- federation, staffbroker (SSO nhân viên qua authentik)
+    @Bean
+    FederationRepository federationRepository(JdbcClient jdbc, JsonMapper json) {
+        return new JdbcFederationRepository(jdbc, json);
+    }
+
+    @Bean
+    FederationApi federationApi(FederationRepository repository, TenantApi tenants) {
+        return new FederationService(repository, tenants);
+    }
+
+    @Bean
+    OidcClientPort oidcClient(@Value("${identity.sso.client-secret:}") String clientSecret) {
+        return new NimbusOidcClient(clientSecret);
+    }
+
+    @Bean
+    SsoStorePort ssoStore(StringRedisTemplate redis) {
+        return new RedisSsoStore(redis);
+    }
+
+    @Bean
+    StaffProfileRepository staffProfileRepository(JdbcClient jdbc) {
+        return new JdbcStaffProfileRepository(jdbc);
+    }
+
+    @Bean
+    GroupRoleMappingRepository groupRoleMappingRepository(JdbcClient jdbc) {
+        return new JdbcGroupRoleMappingRepository(jdbc);
+    }
+
+    @Bean
+    StaffBrokerApi staffBrokerApi(@Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+                                  @Value("${identity.sso.redirect-uri:http://localhost:8080/backoffice/v1/auth/sso/callback}")
+                                  String redirectUri,
+                                  FederationApi federation, AccountApi accounts, RbacApi rbac, SessionApi sessions,
+                                  TokenApi tokens, TenantApi tenants, OidcClientPort oidc, SsoStorePort store,
+                                  StaffProfileRepository profiles, GroupRoleMappingRepository groupMappings,
+                                  PiiCipherPort cipher, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new StaffBrokerService(staffTenant, redirectUri, federation, accounts, rbac, sessions, tokens,
+                tenants, oidc, store, profiles, groupMappings, cipher, outbox, uow, clock);
+    }
+}

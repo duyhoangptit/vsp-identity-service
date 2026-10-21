@@ -1,0 +1,201 @@
+erDiagram
+    TENANT ||--o{ SIGNING_KEY : "ky_jwt"
+    TENANT ||--o{ TENANT_POLICY : "co_policy"
+    TENANT ||--o{ IDP_CONFIG : "cau_hinh_idp"
+    TENANT ||--o{ USER_ACCOUNT : "chua"
+    TENANT ||--o{ ROLE : "dinh_nghia"
+    USER_ACCOUNT ||--o{ USER_IDENTIFIER : "dinh_danh_dang_nhap"
+    USER_ACCOUNT ||--o| STAFF_PROFILE : "ho_so_nhan_vien"
+    USER_ACCOUNT ||--o| CREDENTIAL_PIN : "pin_thanh_toan_giai_doan_vi"
+    USER_ACCOUNT ||--o| CREDENTIAL_PASSWORD : "mat_khau"
+    USER_ACCOUNT ||--o{ FEDERATED_IDENTITY : "lien_ket_idp"
+    USER_ACCOUNT ||--o{ MFA_FACTOR : "yeu_to_mfa"
+    USER_ACCOUNT ||--o{ MFA_RECOVERY_CODE : "ma_khoi_phuc"
+    USER_ACCOUNT ||--o{ USER_DEVICE : "thiet_bi"
+    USER_ACCOUNT ||--o{ CREDENTIAL_KEY : "passkey_device_key"
+    USER_ACCOUNT ||--o{ AUTH_SESSION : "phien"
+    USER_DEVICE ||--o{ CREDENTIAL_KEY : "gan_khoa"
+    USER_DEVICE ||--o{ AUTH_SESSION : "dung_trong"
+    USER_IDENTIFIER ||--o{ MFA_FACTOR : "gui_otp_toi"
+    USER_ACCOUNT ||--o{ USER_ROLE : "duoc_gan"
+    ROLE ||--o{ USER_ROLE : "gan_cho"
+    ROLE ||--o{ ROLE_PERMISSION : "gom"
+    PERMISSION ||--o{ ROLE_PERMISSION : "thuoc"
+    USER_ACCOUNT ||--o{ ROLE_ASSIGNMENT_REQUEST : "yeu_cau_gan"
+    ROLE ||--o{ ROLE_ASSIGNMENT_REQUEST : "vai_tro_yeu_cau"
+    ROLE ||--o{ STAFF_GROUP_ROLE_MAPPING : "map_tu_group"
+
+    TENANT {
+        int id PK
+        varchar tenant_code UK
+        varchar realm_type "STAFF|CUSTOMER|ADVERTISER"
+        varchar issuer UK
+        varchar status
+    }
+    SIGNING_KEY {
+        int id PK
+        int tenant_id FK
+        varchar kid
+        varchar alg
+        text public_key_pem
+        varchar private_key_ref "tham chieu Vault"
+        varchar status "PENDING|ACTIVE|VERIFY_ONLY|RETIRED"
+        timestamptz publish_at
+        timestamptz sign_from_at
+        timestamptz retire_at
+    }
+    TENANT_POLICY {
+        int id PK
+        int tenant_id FK
+        int version
+        text policy_yaml
+        varchar status "DRAFT|ACTIVE|ARCHIVED"
+        timestamptz effective_from
+    }
+    IDP_CONFIG {
+        int id PK
+        int tenant_id FK
+        varchar provider_code
+        varchar channel_code "chi cho PARTNER_OIDC"
+        varchar client_id
+        varchar client_secret_ref
+        varchar issuer_url
+        jsonb attribute_mapping
+        boolean is_enabled
+    }
+    USER_ACCOUNT {
+        uuid id PK "ULID, la sub trong JWT"
+        int tenant_id FK
+        varchar status "PENDING|ACTIVE|LOCKED|DISABLED|DELETED"
+        varchar disabled_reason
+        timestamptz last_login_at
+        timestamptz deleted_at
+        bigint version
+    }
+    USER_IDENTIFIER {
+        uuid id PK
+        int tenant_id FK
+        uuid user_id FK
+        varchar identifier_type "EMAIL|PHONE|USERNAME"
+        bytea value_hash "blind index HMAC"
+        bytea value_enc "AES-256-GCM"
+        smallint enc_key_version
+        boolean is_primary
+        timestamptz verified_at
+    }
+    STAFF_PROFILE {
+        uuid user_id PK
+        varchar employee_code UK
+        bytea display_name_enc "AES-256-GCM"
+        varchar display_name_search "khong dau, de tim kiem"
+        varchar department_code
+        timestamptz synced_at "ghi de moi lan SSO"
+    }
+    CREDENTIAL_PIN {
+        uuid user_id PK
+        varchar pin_hash "Argon2id tren HMAC pepper"
+        smallint pepper_version
+        varchar status "ACTIVE|LOCKED|RESET_REQUIRED"
+        timestamptz locked_until
+    }
+    CREDENTIAL_PASSWORD {
+        uuid user_id PK
+        varchar password_hash "Argon2id"
+        smallint params_version
+        boolean is_change_required
+        timestamptz changed_at
+    }
+    FEDERATED_IDENTITY {
+        uuid id PK
+        int tenant_id FK
+        uuid user_id FK
+        varchar provider_code "GOOGLE|FACEBOOK|APPLE|VNEID|AUTHENTIK|PARTNER_OIDC"
+        varchar issuer
+        varchar provider_subject
+        boolean is_email_verified_by_idp
+    }
+    MFA_FACTOR {
+        uuid id PK
+        uuid user_id FK
+        uuid identifier_id FK
+        varchar factor_type "SMS|EMAIL|TOTP"
+        bytea totp_secret_enc
+        varchar status "PENDING|ACTIVE|REVOKED"
+    }
+    MFA_RECOVERY_CODE {
+        uuid id PK
+        uuid user_id FK
+        bytea code_hash
+        timestamptz used_at
+    }
+    USER_DEVICE {
+        uuid id PK
+        int tenant_id FK
+        uuid user_id FK
+        varchar platform_code "IOS|ANDROID|WEB"
+        bytea device_hash
+        varchar status "ACTIVE|REVOKED"
+        timestamptz trusted_until
+        timestamptz last_seen_at
+    }
+    CREDENTIAL_KEY {
+        uuid id PK
+        uuid user_id FK
+        uuid user_device_id FK
+        varchar key_kind "WEBAUTHN|DEVICE_KEY"
+        bytea credential_id UK
+        bytea public_key
+        int cose_alg
+        bigint sign_count
+        varchar status
+    }
+    AUTH_SESSION {
+        uuid id PK "sid"
+        int tenant_id FK
+        uuid user_id FK
+        uuid user_device_id FK
+        varchar channel_code "WEB|APP|POS|BO|MOMO|GPBANK..."
+        text auth_methods "amr"
+        smallint auth_level
+        inet ip_address
+        timestamptz expires_at
+        timestamptz revoked_at
+        varchar revoke_reason
+    }
+    ROLE {
+        int id PK
+        int tenant_id FK
+        varchar role_code
+        boolean is_sensitive "can duyet 4 mat va MFA"
+        text required_scope_keys "vd branchId"
+    }
+    PERMISSION {
+        int id PK
+        varchar permission_code UK "refund.approve"
+    }
+    ROLE_PERMISSION {
+        int role_id PK
+        int permission_id PK
+    }
+    USER_ROLE {
+        uuid user_id PK
+        int role_id PK
+        jsonb scope "ABAC: branchIds, counterIds..."
+        varchar status "PENDING_APPROVAL|PENDING_MFA|ACTIVE|LOCKED|REVOKED"
+        timestamptz last_recertified_at
+    }
+    ROLE_ASSIGNMENT_REQUEST {
+        uuid id PK
+        uuid user_id FK
+        int role_id FK
+        uuid requested_by_user_id
+        uuid approver_user_id "khac nguoi yeu cau va khac nguoi duoc gan"
+        varchar status "PENDING|APPROVED|REJECTED|EXPIRED"
+    }
+    STAFF_GROUP_ROLE_MAPPING {
+        int id PK
+        int tenant_id FK
+        varchar idp_group
+        int role_id FK
+        boolean is_auto_grant
+    }

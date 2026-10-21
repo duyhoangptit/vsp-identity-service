@@ -1,0 +1,58 @@
+package vn.hsr.ticket.identity.support;
+
+import java.time.Duration;
+import java.util.List;
+import vn.hsr.ticket.identity.account.api.ConsentAcceptance;
+import vn.hsr.ticket.identity.account.application.AccountService;
+import vn.hsr.ticket.identity.auth.application.AuthService;
+import vn.hsr.ticket.identity.credential.application.CredentialService;
+import vn.hsr.ticket.identity.mfa.application.OtpService;
+import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
+import vn.hsr.ticket.identity.policy.application.TenantQueryService;
+import vn.hsr.ticket.identity.session.application.SessionService;
+import vn.hsr.ticket.identity.token.application.TokenService;
+
+/** Lắp toàn bộ module bằng bản giả, không cần Spring. */
+public final class Wiring {
+
+    /** Hai consent bắt buộc của {@link Fakes.StaticConsentCatalog}, đúng phiên bản hiện hành. */
+    public static List<ConsentAcceptance> requiredConsents() {
+        return List.of(new ConsentAcceptance("TERMS_OF_SERVICE", "v1", null),
+                new ConsentAcceptance("PRIVACY_POLICY", "v1", null));
+    }
+
+    public final Fakes.StaticConsentCatalog consentCatalog = new Fakes.StaticConsentCatalog();
+    public final Fakes.MemoryTicketStore tickets = new Fakes.MemoryTicketStore();
+    public final Fakes.DirectUnitOfWork uow = new Fakes.DirectUnitOfWork();
+    public final Fakes.MutableClock clock = new Fakes.MutableClock();
+    public final Fakes.CapturingOutbox outbox = new Fakes.CapturingOutbox();
+    public final Fakes.CapturingSender sender = new Fakes.CapturingSender();
+    public final Fakes.MemoryDenylist denylist = new Fakes.MemoryDenylist();
+    public final Fakes.FakeIssuer issuer = new Fakes.FakeIssuer();
+    public final Fakes.MemorySessionRepository sessionRepository = new Fakes.MemorySessionRepository();
+    public final Fakes.MemoryAccountRepository accountRepository = new Fakes.MemoryAccountRepository();
+    public final Fakes.MemoryCredentialRepository credentialRepository = new Fakes.MemoryCredentialRepository();
+    public final Fakes.FakeHasher hasher = new Fakes.FakeHasher();
+    public final Fakes.MemoryThrottle throttle = new Fakes.MemoryThrottle();
+    public final Fakes.MemoryMfaChallenges mfaChallenges = new Fakes.MemoryMfaChallenges();
+    public final Fakes.MemoryKnownDevices devices = new Fakes.MemoryKnownDevices();
+    public final CredentialService credentials;
+    public final AccountService accounts;
+    public final OtpService otp;
+    public final SessionService sessions;
+    public final TokenService tokens;
+    public final AuthService auth;
+
+    public Wiring() {
+        uow.register(accountRepository, sessionRepository, credentialRepository, outbox);
+        var cipher = new Fakes.HmacCipher();
+        var limiter = new Fakes.CountingRateLimiter();
+        var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));
+        sessions = new SessionService(sessionRepository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL);
+        accounts = new AccountService(accountRepository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock);
+        otp = new OtpService(new Fakes.MemoryOtpStore(), sender, cipher, limiter, OtpPolicy.defaults(), clock);
+        tokens = new TokenService(issuer, new Fakes.MemoryRefreshStore(clock), sessions, tenants, outbox, uow, clock);
+        credentials = new CredentialService(credentialRepository, hasher, throttle, uow, clock, 2);
+        auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
+    }
+}

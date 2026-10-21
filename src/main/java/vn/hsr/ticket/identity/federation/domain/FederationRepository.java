@@ -1,0 +1,16 @@
+package vn.hsr.ticket.identity.federation.domain;
+
+import java.util.Optional;
+import java.util.UUID;
+import vn.hsr.ticket.identity.federation.api.IdpConfigView;
+
+public interface FederationRepository {
+
+    Optional<IdpConfigView> findIdp(int tenantId, String providerCode);
+
+    Optional<UUID> findUser(int tenantId, String providerCode, String issuer, String subject);
+
+    void link(int tenantId, UUID userId, String providerCode, String issuer, String subject);
+
+    void touch(int tenantId, String providerCode, String issuer, String subject);
+}

@@ -1,0 +1,867 @@
+# CLAUDE.md — identity-service (BC-16), Ticket Platform
+
+> Tệp này vừa là hướng dẫn phát triển vừa là tài liệu thiết kế đã chốt. Khi sinh code cho tính năng mới: đọc **phần A** (cách làm việc trong repo) rồi tra **phần B** (thiết kế) cho nghiệp vụ liên quan. Đổi thiết kế thì sửa phần B trong cùng commit. Tài liệu thô nằm ở `docs/`.
+
+# PHẦN A. Hướng dẫn phát triển
+
+## A.1 Công nghệ và cách chạy
+- Java 21, Spring Boot 4.1 (xác nhận phiên bản khi build đầu tiên), Maven, PostgreSQL 16, Redis 7, Kafka.
+- Chạy local: `docker compose up -d`, nạp `.env` (`set -a; source .env; set +a`; gồm `IDENTITY_PII_ENC_KEY`, `IDENTITY_PII_INDEX_KEY` là 32 byte base64, sinh bằng `openssl rand -base64 32`) rồi `mvn spring-boot:run -Dspring-boot.run.profiles=local`. Thiếu hai khoá PII thì service không khởi động. Khoá ký JWT local sinh lúc khởi động, chỉ dùng máy dev.
+- Test nhanh (surefire, không cần Docker): `mvn test`. Một lớp: `mvn test -Dtest=OtpLoginFlowTest`; một phương thức: `mvn test -Dtest=OtpLoginFlowTest#ten_phuong_thuc`. Test kiến trúc: `-Dtest=ArchitectureTest` / `ModulithTest` (gói `arch`). `*IntegrationTest` chạy ở failsafe (cần Docker) qua `mvn verify`.
+- Không cấu hình lint/format riêng; ràng buộc cấu trúc do ArchUnit + Modulith kiểm.
+- Test: `mvn verify`. `support/Wiring.java` ghép sẵn use case với `Fakes` cho test luồng (`flow/`). Lớp `domain`/`application` không cần Spring nên test đơn vị chạy nhanh bằng bản giả trong `src/test/.../support/Fakes.java`.
+- Nexus nội bộ: `platform-bom`/`platform-*` chưa có, các lớp tương đương nằm trong `shared`. Khi có, thay dần và xoá bản cục bộ.
+
+## A.2 Cấu trúc gói (bắt buộc)
+`vn.hsr.ticket.identity.<module>.<layer>` với layer là `api`, `application`, `domain`, `infrastructure`.
+- `api`: interface use case + DTO/command/payload công khai. Module khác chỉ được dùng gói này.
+- `application`: cài đặt use case (`<Verb><Noun>Service`), không import Spring/JDBC/Redis/Nimbus.
+- `domain`: aggregate, value object, repository interface và port (`...Port`). Không phụ thuộc framework.
+- `infrastructure`: adapter (JDBC, Redis, Nimbus, web). Cài đặt port của domain. Controller và DTO web ở `infrastructure/web`.
+- `shared/kernel` (mã lỗi, `Ulid`, `DomainException`, `Topics`) và `shared/port` (cổng dùng chung). Bean được ghép duy nhất ở `IdentityBeans` (gói gốc `vn.hsr.ticket.identity`, để không tạo vòng phụ thuộc module).
+- Lớp `application` không gắn annotation Spring; thêm use case mới = viết lớp + khai báo `@Bean` trong `IdentityBeans`.
+
+## A.3 Quy ước
+- Id là ULID/UUIDv7 sinh ở app qua `Ulid.next(Clock)`. Mọi thời gian lấy từ `Clock` được inject, không gọi `Instant.now()`.
+- Lỗi nghiệp vụ ném `DomainException(IdentityError.X)`; thêm mã mới vào `IdentityError` (định dạng `IDN-<HTTP><SEQ>`) và bảng ở mục B.8.4. Thông điệp tiếng Việt, không chứa PII.
+- Mọi ghi dữ liệu + sự kiện chạy trong `UnitOfWorkPort`; sự kiện phát qua `OutboxPort` (không gọi Kafka trực tiếp). Payload sự kiện không chứa SĐT/email/họ tên.
+- PII (SĐT, email, tên nhân viên) chỉ lưu dạng mã hoá AES-GCM + blind index HMAC qua `PiiCipherPort`. Không log PII, OTP, token.
+- Migration Flyway: `db/migration/identity/V<yyyyMMddHHmm>__identity_<mô_tả>.sql`; không sửa migration đã áp dụng. Bảng số ít snake_case, ràng buộc `pk_/fk_/uq_/ck_`.
+- Tên test tiếng Việt không dấu snake_case (`otp_sai_nhieu_lan_bi_khoa`).
+- Tên lớp: `...Port` (cổng), `...Service` (use case), `...Repository` (interface domain), `Jdbc...Repository`/`Redis...` (adapter), `...Command`/`...Query` (record đầu vào).
+
+## A.4 Thêm một tính năng: quy trình
+1. Tìm module sở hữu ở B.3.2 (bảng module) và bảng dữ liệu ở B.4.
+2. Viết/đổi domain + port, rồi use case ở `application`, rồi `api`.
+3. Viết adapter ở `infrastructure`, khai báo bean trong `IdentityBeans`.
+4. Thêm migration nếu đổi schema, thêm test với `Fakes`, cập nhật B.8 (API) và B.9 (sự kiện) nếu đổi hợp đồng.
+5. Chạy `mvn verify` (gồm ArchUnit + Modulith).
+
+## A.5 Tình trạng cài đặt (cập nhật khi đổi)
+| Phần | Trạng thái |
+|---|---|
+| Migration platform + identity (DDL đã kiểm trên PG16), seed 3 tenant | Có |
+| `policy` (tenant), `account` (đăng ký bằng SĐT), `mfa` (OTP), `session`, `token` (JWT ES256, refresh xoay vòng, phát hiện tái sử dụng, grace 10s), `auth` (đăng nhập OTP, refresh, đăng xuất), `rbac` (gán vai trò, bốn mắt) | Có, lớp thuần Java đã biên dịch và chạy thử bằng harness |
+| Adapter JDBC/Redis/Nimbus/Web, `IdentityBeans`, outbox + relay Kafka | Đã viết, **chưa build được** (Maven Central bị chặn trong môi trường sinh); cần `mvn verify` |
+| `credential` (mật khẩu, PIN), `stepup`, `federation` (social/VNeID), `device` (passkey, device key), `staffbroker` (SSO authentik), `risk`, endpoint admin/nội bộ, policy YAML | Chưa làm, thư mục module có sẵn |
+| Khoá ký | `LocalSigningKeyProvider` sinh lúc khởi động, mỗi realm một khoá (kid `<keyId>-<tenant>`), **không dùng cho môi trường thật**; cần provider Vault + vòng đời khoá (B.5.4). JWKS theo tenant, 404 nếu tenant lạ, `Cache-Control: max-age=600` |
+| SMS | `LoggingOtpSender` chỉ ghi log; chưa chọn nhà cung cấp SMS Brandname |
+| `/logout` | Nhận sid qua header tạm `X-Session-Id`; cần resource server xác thực JWT rồi lấy `sid` từ token |
+| Consent khi đăng ký | `/register` kiểm consent với danh mục của passenger (`ConsentCatalogPort`, cache 5 phút, dùng bản cũ tối đa 1 giờ rồi fail-closed 503). Server đặt `acceptedAt`. Còn thiếu: mTLS tới passenger (TODO trong `IdentityBeans`), và passenger phải cài `GET /internal/v1/consent-purposes` (mục 9) |
+| `auth_session.user_device_id`, `deviceRef` | Chưa lưu vì module `device` chưa có |
+| Lưu trữ | Adapter ghi dữ liệu dùng `JdbcClient`, lệch baseline (JPA); chuyển sang JPA nếu đội yêu cầu |
+| Denylist | Đã có `sid` và mốc `uid` (đặt trong `revokeAll`). Chưa có `jti` vì chưa có use case thu hồi riêng một token |
+| `GET /internal/v1/users/{id}/contacts` | Đã có. Xác thực bằng chứng chỉ client (mTLS): CN phải nằm trong `identity.internal.contacts-callers` (mặc định `passenger`), trích bằng X.509 trong `IdentitySecurityConfig`. Rate limit `identity.internal.contacts-rate-per-minute` (mặc định 600) theo CN. Mỗi lần gọi ghi `identity.contacts.accessed.v1` (không PII) trong cùng transaction, lỗi audit thì không trả dữ liệu. Còn thiếu: bật TLS `client-auth` + truststore ở môi trường thật, cảnh báo đột biến, `/internal/**` còn lại vẫn `denyAll` |
+| Admin RBAC | Đã có controller: `PUT /api/v1/admin/users/{id}/roles` (body `roleCode`, `scope`), `DELETE .../roles/{roleCode}` (thêm so với B.8.2), `GET /admin/role-matrix`, `POST .../simulate`, `GET /admin/role-assignments` (chờ duyệt, thêm), `POST .../approve`/`reject`, `POST /admin/users/{id}/disable`/`enable`. Quyền kiểm bằng `AdminPermissionGuard` theo vai trò hiện hành trong DB (permission `identity.user.manage`, `identity.role.approve`), không theo claim token. Migration seed `SYSTEM_ADMIN` cho `ticket-staff`. **Người quản trị đầu tiên phải gán bằng SQL** (bốn mắt cần hai người). Còn thiếu: step-up `USER_ADMIN` (maxAge 10m), `GET/POST /admin/users` (tìm, pre-provision), `/admin/policies`, `/admin/signing-keys/rotate`, tách deployment `identity-admin`, và chưa có đăng nhập nhân viên (SSO) nên chưa gọi được end-to-end |
+| Mật khẩu | `credential` (Argon2id m=19MiB t=2 p=1, `params_version` + băm lại khi login, bulkhead `identity.credential.hash-concurrency`, tối thiểu 10 ký tự), `POST /auth/login` (SĐT + mật khẩu; sai/SĐT lạ đều `IDN-4011`, dummy hash chống lộ qua thời gian; sai 5 lần khoá 15 phút `IDN-4231` qua `idn:lock:{uid}`; rate limit theo IP 30/5 phút và theo SĐT 10/15 phút; phát `login_failed` không PII), `register` nhận `password` tuỳ chọn, `PUT /me/password` (đã có mật khẩu: cần mật khẩu cũ; chưa có: cần OTP của chính SĐT; thành công thu hồi mọi phiên, phát `identity.credential.changed.v1`). Còn thiếu: kiểm tra mật khẩu bị lộ (`TODO(breached)`), benchmark tham số Argon2, metric `identity_hash_queue_depth`, tách pod `identity-auth` |
+| MFA đăng nhập mật khẩu, quên mật khẩu | `POST /auth/login` trả 202 `{mfaRequired, mfaToken, methods:[SMS], expiresAt}` khi thiết bị lạ (trigger NEW_DEVICE) hoặc không khai `deviceRef`; `POST /auth/mfa/verify` (OTP purpose `STEP_UP`, sai 3 lần khoá 30 phút, token dùng một lần, TTL 5 phút `idn:mfa:{sha256}`) cấp phiên `amr=[pwd,otp]`, `acr=2`. Thiết bị đã biết lưu tạm ở Redis `idn:dev:{uid}:{băm}` TTL 180 ngày (mất Redis thì chỉ phải MFA thêm một lần), chờ module `device`. `POST /auth/password/forgot` phản hồi giống nhau cho SĐT có/không có tài khoản (rate limit 1/60s và 5/giờ áp đều); `POST /auth/password/reset` (OTP purpose `RECOVERY`) đặt mật khẩu, gỡ khoá, thu hồi mọi phiên, phát `credential.changed` kind `PASSWORD_RESET`. Còn thiếu: GEO_VELOCITY và SENSITIVE_ACTION (cần module `risk`, `stepup`), TOTP/passkey/email làm yếu tố thứ hai, gửi lại OTP MFA (client đăng nhập lại), policy `mfa` chưa đọc từ YAML (đang cố định trong `AuthService`) |
+| SSO nhân viên | `staffbroker` + `federation`: `GET /backoffice/v1/auth/sso/login?channel=BO|POS` (302 sang authentik, state/nonce/PKCE S256 ở Redis `idn:oidc:{sha256}` 10 phút, dùng một lần), `GET .../callback` (đổi code, kiểm id_token bằng Nimbus: chữ ký JWKS, iss, aud, nonce, hạn; **bắt buộc `amr` có `mfa`**; JIT tạo `user_account` + `federated_identity` + `staff_profile`; tự cấp vai trò theo `staff_group_role_mapping.is_auto_grant`, chỉ vai trò không nhạy cảm và không cần scope, chỉ cấp vai trò chưa có; phiên 8 giờ, `amr=[fed,mfa]`, `acr=2`; không phát `user.registered`), rồi 302 về `identity.sso.post-login-redirect?code=<mã một lần 60s>` hoặc `?error=<IDN-xxxx>`; SPA gọi `POST .../exchange {code}` để nhận token (token không đi trên URL, Redis chỉ giữ `sid`); `POST .../backchannel-logout` (logout_token ký, thu hồi mọi phiên, bỏ qua người lạ). Cấu hình: dòng `idp_config` (tenant `ticket-staff`, `provider_code=AUTHENTIK`, `client_id`, `issuer_url` dạng `https://<authentik>/application/o/<slug>/`, `scopes`, `attribute_mapping` JSON ví dụ `{"displayName":"name","employeeCode":"employee_code","department":"department","groups":"groups"}`), biến `identity.sso.client-secret`, `identity.sso.redirect-uri`, `identity.sso.post-login-redirect`. Chưa có dòng `idp_config` thì SSO trả 503. Máy dev: điền `.env` (gitignored; mẫu biến `IDENTITY_SSO_CLIENT_SECRET`, `AUTHENTIK_CLIENT_ID`, `AUTHENTIK_ISSUER_URI`), `set -a; source .env; set +a`, chạy `deploy/local/seed-sso.sh` rồi `mvn spring-boot:run -Dspring-boot.run.profiles=local`. **Redirect URI `identity.sso.redirect-uri` phải được khai trong provider authentik**, nếu không đổi code báo `invalid_client`/`invalid_grant`. Còn thiếu: claim `roles`/`perms`/`attrs` trong token nhân viên (gateway cần, mục 5.1; hiện chỉ `AdminPermissionGuard` kiểm theo DB), idle 30 phút và giới hạn 3 phiên (`maxActivePerUser`), thu hồi vai trò tự cấp khi nhân viên rời group, job `identity_staff_reconcile`, secret từ Vault (`client_secret_ref`), đọc policy `ticket-staff` từ YAML, `POST /backoffice/v1/auth/step-up`, `GET/POST /admin/users` |
+| Redis cluster | Script `refresh_rotate.lua` dùng nhiều khoá khác slot: chỉ chạy Redis đơn/sentinel |
+| Jackson | Dùng `tools.jackson.databind.json.JsonMapper` (Jackson 3 của Boot 4); xác nhận khi build |
+
+## A.6 Điểm lệch/mở cần chú ý
+- OTP: thiết kế chốt sai 3 lần khoá 30 phút (BR-100, IDN-4233); SRS có một chỗ ghi 5 lần. Mặc định 3, cấu hình `identity.otp.max-attempts`.
+- BR-101: phiên nhân viên 8 giờ hoặc chốt ca; mới có hằng số phiên khách 30 ngày trong `AuthService`.
+- Lý do thu hồi phiên phải thuộc tập CHECK của `auth_session.revoke_reason` (`LOGOUT`, `REUSE_DETECTED`, `ADMIN`, ...).
+- Sự kiện đăng ký mang `requestId` (không phải `sid`).
+- Ngoại lệ có chủ đích với mục 3.2 ("không bao trùm nhiều module"): `AuthService.register` và `loginWithOtp` bọc đăng ký (nếu mới), phiên, `recordLogin` và sự kiện `login_succeeded` trong một `UnitOfWorkPort`, chỉ qua `api` của từng module (không `@Transactional`). Lý do: không để có phiên mà thiếu sự kiện audit. Refresh token ghi Redis trong khối này; DB rollback thì token mồ côi chỉ dẫn tới `IDN-4013`.
+- Redis lỗi: `ProblemExceptionHandler` trả 503 `IDN-5031` (mất kết nối hoặc timeout); `RedisRateLimiter` chuyển sang bộ đếm cục bộ theo instance, ngưỡng `limit / (2 x identity.rate-limit.expected-instances)` (mặc định 1 instance) và trần `identity.rate-limit.max-local-keys` (mặc định 100000; đầy thì từ chối khoá mới). Cũng bắt `RedisSystemException` (Sentinel failover). `spring.data.redis.timeout` và `connect-timeout` là 1 giây để Redis treo không giữ kết nối DB. Bộ đếm rate limit và OTP dùng script Lua INCR+EXPIRE nguyên tử; verify OTP xoá bản ghi nguyên tử (`consumeIfMatches`). Chưa có metric `identity_redis_unavailable_total`.
+- IP khách lấy từ `X-Forwarded-For` theo `identity.web.trusted-proxy-count` (mặc định 1) phần tử tính từ phải; phần tử do client chèn ở đầu bị bỏ qua.
+- Cache tenant có TTL 60 giây (mục 6), nên tenant bị vô hiệu hay đổi issuer có hiệu lực không cần khởi động lại. `TokenApi.issue` tự lấy tenant từ phiên; `iss` của token làm mới lấy từ tenant hiện hành, không từ dữ liệu lưu cùng refresh token. `kid` của `LocalSigningKeyProvider` có hậu tố ngẫu nhiên theo tiến trình để hai pod không trùng kid.
+- Mốc `uid`: khi cấp token mà người dùng vừa bị thu hồi trong cùng giây, `iat` được đẩy lên giây kế tiếp để không bị loại nhầm bởi quy tắc `iat <= mốc`.
+
+---
+
+# PHẦN B. THIẾT KẾ (đã chốt)
+
+## Thiết kế Identity Service (identity-service, BC-16) — Ticket Platform
+
+| | |
+|---|---|
+| Phiên bản | 0.2 DRAFT, 2026-10-19. Đóng D-1 (xây identity-service mới), chốt ranh giới dữ liệu với passenger, căn chỉnh SRS, thêm chuẩn bị cho ví |
+| Phạm vi | Đăng nhập và quản lý danh tính cho 2 nhóm: **nhân viên** (SSO qua authentik, federate Entra ID) và **khách mua vé** (mật khẩu, OTP, Google/Facebook/Apple, VNeID, passkey/FaceID). Có chỗ cho xác nhận giao dịch tiền khi sau này làm ví |
+| Quy mô | 10 triệu tài khoản. Giai đoạn đầu 300 nghìn DAU, mục tiêu 1 triệu DAU |
+| Stack | Spring Boot 4.1, JDK 21, PostgreSQL, Redis, Caffeine, Kafka, Vault |
+| Đi kèm | `identity-schema.sql` (DDL MVP), `identity-schema-wallet-ready.sql` (migration tương lai: PIN), `identity-erd.mermaid`, `identity-architecture.mermaid`, `wallet-payment-readiness.md`, `passenger-consent-kyc-proposal.sql` |
+| Căn cứ | Bộ tài liệu baseline của Project: 00-ARCHITECTURE-BASELINE, 01-HIGH-LEVEL-ARCHITECTURE §13, 02-DATABASE-DESIGN, 04-SRS (EP-08-F-002, EP-15-F-007), 05-TECHSTACK-STANDARDS |
+
+---
+
+## 0. Tóm tắt quyết định
+
+1. **Hot path không đi qua identity-service.** Gateway tự verify JWT ES256 bằng JWKS cache. identity-service chỉ xử lý login, refresh, thu hồi, quản trị.
+2. **Hybrid session + JWT** (đúng baseline §13.1): access token 15 phút, refresh token opaque 30 ngày, xoay vòng mỗi lần dùng, phát hiện dùng lại theo họ token.
+3. **Hai realm tách hẳn** (`ticket-customer`, `ticket-staff`): issuer riêng, khoá ký riêng, policy riêng.
+4. **Nhân viên:** identity-service là OIDC relying party của authentik, rồi cấp token nội bộ. MFA do authentik thực thi, Identity kiểm tra `amr`.
+5. **Khách hàng:** FaceID thực chất là khóa gắn thiết bị (hoặc passkey) được mở khóa bằng sinh trắc của máy. Server chỉ giữ public key.
+6. **Identity không lưu hồ sơ cá nhân của khách.** Họ tên, ngày sinh, CCCD, consent, KYC thuộc BC-08 passenger (`passenger.passenger.user_ref` trỏ về `identity.user_account.id`). Chỉ có `staff_profile` tối thiểu cho nhân viên. Chi tiết ở mục 2.
+7. **Audit không có bảng riêng trong PG-IDENTITY.** Mọi sự kiện đi qua outbox, Kafka, rồi BC-21.
+8. **Pod login tách deployment riêng** để băm mật khẩu (tốn CPU) không làm chậm refresh trong ngày mở bán.
+9. **Redis lỗi:** route nhạy cảm và backoffice từ chối (fail-closed). Route thường không phụ thuộc Redis nên không bị ảnh hưởng.
+10. **Đây là service mới (đóng D-1).** iam-service hiện có của nền tảng giữ nguyên, không sửa. Tên: schema `identity`, topic `identity.*`, mã lỗi `IDN-`, Redis prefix `idn:`. Mã miền baseline vẫn là BC-16 (IAM).
+11. **Chuẩn bị cho ví, chưa xây ví.** Identity chỉ cung cấp phần xác thực: mức `acr`, xác nhận giao dịch gắn nội dung giao dịch (step-up), PIN, khoá gắn thiết bị. Số dư, hạn mức, KYC, sổ cái thuộc service khác. Xem mục 5.5, 7.6 và `wallet-payment-readiness.md`.
+
+---
+
+## 1. Chênh lệch so với baseline (cần quyết định)
+
+Thiết kế này bám baseline. Các điểm dưới đây là chỗ khác hoặc mở rộng, cần chủ tài liệu xác nhận.
+
+| # | Baseline đang nói | Thiết kế này | Lý do | Hành động |
+|---|---|---|---|---|
+| 1 | Schema `iam` "đã có, không sửa" (02-DB §2.1) và SRS D-12 "tái sử dụng iam-service" | Xây **identity-service mới** với schema `identity` riêng. iam-service cũ không đụng tới | Yêu cầu mới (2 realm, passkey, social, SSO, ABAC) quá khác, và chủ dự án đã quyết định | **D-1 đã đóng.** Cập nhật SRS D-12, EP-08-F-001, EP-08-F-002 từ "tái sử dụng IAM" sang "dùng identity-service" |
+| 2 | Xoay khoá JWKS: chồng lấn ≥ 20 phút (§13.1) | Key cũ phải còn trong JWKS ≥ **25 phút** sau lần ký cuối | Token sống 15 phút và gateway cache JWKS 10 phút: 15 + 10 = 25. Với 20 phút sẽ có cửa sổ 5 phút token hợp lệ bị từ chối | Sửa §13.1 |
+| 3 | Denylist theo `jti` | Thêm denylist theo `sid` và mốc `nbf` theo `uid` | Vô hiệu tài khoản phải chặn mọi token trong ≤ 60 giây (EP-15-F-007) nhưng không biết hết các `jti` đã cấp | Gateway MGET 3 key trong 1 round trip, chỉ cho route nhạy cảm và backoffice |
+| 4 | SRS F-007: admin tạo tài khoản nội bộ, gửi email kích hoạt, người dùng tự thiết lập MFA | Nhân viên được tạo tự động lần đầu SSO (JIT), MFA do authentik. Admin chỉ gán vai trò, phạm vi, duyệt bốn mắt | Đăng nhập nhân viên qua SSO | Cập nhật bước 1 và 4 của F-007 |
+| 5 | Hồ sơ hành khách, consent ở BC-08 | Giữ nguyên. Identity không có `user_profile`, `user_consent`. Chi tiết mục 2 | Tránh lưu PII ở hai nơi, thu hẹp thiệt hại nếu service lộ ra internet bị tấn công | Sửa 3 điểm lệch ở passenger (mục 2.6) |
+| 6 | Audit trail BC-21 dùng `platform-audit` | Identity phát sự kiện qua outbox, không có `audit_log` trong PG-IDENTITY | PG-IDENTITY là instance riêng | Xác nhận BC-21 consume topic `identity.*` |
+| 7 | Service tin header `X-User-Id` do gateway đặt, bảo vệ bằng mTLS | Giữ nguyên. Tuỳ chọn tăng cường: internal JWT 60 giây khi cần chống giả header nếu một pod bị chiếm | Rủi ro đã nêu ở §13.1 | Quyết định D-2, không chặn MVP |
+| 8 | Tên vai trò quầy: `COUNTER_STAFF` (01) và `COUNTER_AGENT` (04) | Dùng `role_code` cấu hình được, seed theo bản chốt | Hai tài liệu lệch nhau | Chốt một tên trước khi seed |
+| 9 | BR-099: định danh chính của khách là **SĐT Việt Nam đã xác thực OTP**, email tuỳ chọn (bắt buộc nếu cần hoá đơn VAT). Khách vãng lai vẫn mua được | Đăng ký bắt buộc SĐT đã xác thực. Email tuỳ chọn. Social login không thay được SĐT: tài khoản tạo từ social phải bổ sung và xác thực SĐT trước khi giữ chỗ | Bản trước coi email và SĐT ngang nhau | Đã sửa policy (mục 6) |
+| 10 | BR-100: OTP 6 số, hiệu lực 5 phút, tối đa 5 lần gửi/SĐT/giờ, **3 lần nhập sai thì khoá 30 phút**. Nhưng EP-08-F-001 (3a) ghi "sai 5 lần thì vô hiệu OTP" và EP-14-F-005 (4a) ghi "sai 5 lần trong 30 phút thì khoá 30 phút" | Policy theo BR-100 (3 lần, khoá 30 phút) | SRS tự mâu thuẫn. BR-100 là quy tắc gốc | Chốt 3 hay 5 rồi sửa hai feature còn lại |
+| 11 | BR-101: phiên web/app hết hạn sau 30 ngày không hoạt động. Phiên backoffice và POS hết hạn sau **8 giờ hoặc khi chốt ca** | Staff `absoluteTtl` 8 giờ (bản trước 12 giờ). Phiên POS bị thu hồi khi nhận `pos.shift.closed.v1` | Bản trước lệch SRS | Đã sửa policy. Cần BC-10 phát sự kiện chốt ca |
+| 12 | EP-08-F-001 bước 3 và 4: một luồng "tạo Passenger + tài khoản IAM, phát `passenger.registered.v1`, ghi consent" | Đảo thứ tự: Identity tạo tài khoản và phát `identity.user.registered.v1` (không chứa PII), passenger tạo hồ sơ rồi ghi consent, sau đó mới phát `passenger.registered.v1` | Giữ PII ngoài Kafka và ngoài identity | Sửa bước 3, 4 của feature |
+
+---
+
+## 2. Ranh giới trách nhiệm và nơi lưu dữ liệu
+
+### 2.1 Ai sở hữu dữ liệu nào
+
+| Dữ liệu | Nơi lưu | Cách lưu | Thời gian giữ |
+|---|---|---|---|
+| SĐT, email đăng nhập | Identity: `user_identifier` | Mã hoá + blind index | Theo vòng đời tài khoản, ẩn danh khi xoá |
+| Mật khẩu, MFA, passkey, khoá thiết bị, phiên, vai trò, khoá ký | Identity | Như mục 4 | Như mục 4 |
+| Họ tên | Passenger: `passenger.passenger` | `full_name_enc` + `full_name_search` (không dấu, để quầy tìm). Họ tên trên vé là bản chụp tại lúc đặt, không đổi theo hồ sơ | Ẩn danh hoá sau 24 tháng, giữ giao dịch (baseline) |
+| Ngày sinh | Passenger | Quy tắc giá chỉ cần **năm sinh** (BR-103, EP-03-F-002). Ngày sinh đầy đủ chỉ lưu khi có nhu cầu, và phải mã hoá | Như hồ sơ |
+| CCCD / giấy tờ | Passenger: `passenger_document` | Số mã hoá + blind index, ảnh (nếu có) ở MinIO | 12 tháng sau chuyến cuối, xoá thật. **Nếu làm ví thì phải giữ lâu hơn, xem 2.6** |
+| Consent | Passenger | Sổ cái chỉ ghi thêm theo từng mục đích (đề xuất DDL `consent_record`) | Suốt vòng đời + 3 năm (NĐ13 Điều 11) |
+| KYC | Passenger | `kyc_status` trên hồ sơ + bảng kết quả xác minh (nguồn, thời điểm, mức) | Theo hồ sơ. Nếu làm ví thì theo luật phòng chống rửa tiền |
+| Hồ sơ nhân viên (mã NV, tên hiển thị) | Identity: `staff_profile` | Đồng bộ từ authentik mỗi lần SSO, tên mã hoá | Theo vòng đời tài khoản |
+
+| Không thuộc Identity | Thuộc về |
+|---|---|
+| Gửi OTP | BC-17 notification (Identity sinh và kiểm tra mã, notification chỉ gửi) |
+| Quyết định nghiệp vụ theo permission | Từng BC tự kiểm tra |
+| Audit lưu 10 năm | BC-21 |
+| Xác thực đối tác API server-to-server | Partner Gateway (mTLS, OAuth2 client credentials, JWS) |
+| Số dư, hạn mức, mức KYC, sổ cái ví | Service ví và payment, giai đoạn sau |
+
+### 2.2 Vì sao hồ sơ nằm ở passenger, không nằm ở Identity
+
+1. **Hành khách có thể không có tài khoản.** Baseline cho mua vé vãng lai và gán đơn vào tài khoản sau khi đăng nhập đúng SĐT, nên `passenger.user_ref` được phép null.
+2. **Hành khách khác người đặt.** Danh bạ hành khách thường dùng chứa dữ liệu của người thứ ba, không phải của chủ tài khoản.
+3. **Identity là service lộ ra internet nhiều nhất.** Giữ PII ra khỏi nó thì lộ hồ sơ không kéo theo lộ danh tính đăng nhập, và ngược lại.
+4. **Luồng NĐ13 đã gom ở passenger:** xuất dữ liệu, xoá, rút đồng ý đi qua `passenger.pii.erased.v1`.
+
+### 2.3 Luồng đăng ký
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant A as identity-auth
+    participant K as Kafka
+    participant P as passenger BC-08
+
+    C->>A: POST /api/v1/auth/register kem SDT, OTP, danh sach consent da chap nhan
+    A->>A: Xac thuc OTP, tao user_account va user_identifier
+    A->>K: outbox identity.user.registered.v1 - khong chua PII
+    A-->>C: 201 kem token
+    K->>P: identity.user.registered.v1
+    P->>A: GET /internal/v1/users/id/contacts qua mTLS, lay SDT va email mot lan
+    P->>P: Tao passenger, ghi consent_record tu danh sach consent trong su kien
+    P->>K: passenger.registered.v1
+```
+
+- Sự kiện mang `userId`, `tenant`, `channel`, `sid`, `deviceRef`, danh sách `{purposeCode, policyVersion, acceptedAt}`. **Không mang SĐT, email, họ tên.**
+- Passenger lấy SĐT và email qua API nội bộ có mTLS, giới hạn chỉ cho passenger, ghi audit mỗi lần gọi. Cách này tránh để PII chạy qua Kafka.
+- Identity chỉ làm trung gian chứng cứ đồng ý lúc đăng ký (client gửi lên cùng request đăng ký). Sổ cái consent là của passenger.
+- Nếu passenger chậm hoặc lỗi, tài khoản vẫn đăng nhập được. Passenger tự retry vì consumer idempotent theo `userId`.
+- **Họ tên nhập ở màn đăng ký** (SRS EP-08-F-001 bước 1) không đi qua Identity. Sau khi có token, client gọi passenger `PUT /api/v1/me/profile`. Request đăng ký gửi Identity chỉ gồm SĐT, OTP, mật khẩu (nếu có) và danh sách consent.
+
+### 2.4 VNeID và KYC
+
+- **Đăng nhập bằng VNeID** thuộc Identity: chỉ lấy `sub`, lưu ở `federated_identity`.
+- **Lấy họ tên, ngày sinh, CCCD để KYC** thuộc passenger, với sự đồng ý riêng của người dùng. CCCD không đi qua Identity.
+- Token không mang mức KYC, chỉ mang `acr` (độ mạnh xác thực). Luồng cần KYC (ví dụ hoàn tiền về ngân hàng) kiểm tra ở service nghiệp vụ lúc thực hiện.
+- SRS đang xếp tích hợp VNeID xác thực hành khách vào ngoài phạm vi (OS-06, R3). Tài liệu VNeID chưa có trong Project, cách tách trên cần xác nhận lại khi có.
+
+### 2.5 Xoá dữ liệu
+
+Khi nhận `passenger.pii.erased.v1`, `identity-admin` ẩn danh định danh, xoá credential, thu hồi mọi phiên (mục 4.1). Chiều ngược lại (Identity xoá trước) không tồn tại: xoá tài khoản luôn bắt đầu từ passenger vì đó là nơi nhận yêu cầu theo NĐ13.
+
+### 2.6 Ba điểm lệch trong baseline phía passenger (cần sửa)
+
+1. **Consent:** baseline chỉ có hai cột `consent_version`, `consent_at`. Không đủ để chứng minh theo từng mục đích và việc rút đồng ý. Cần bảng `consent_record`.
+2. **Ngày sinh:** 01 §13.4 ghi phải mã hoá, nhưng DDL để `date_of_birth date` thường.
+3. **CCCD:** BR-103 nói Phase 1 không lưu CCCD ở danh bạ, trong khi EP-08-F-003 lại mô tả lưu loại và số giấy tờ mã hoá. Hai chỗ mâu thuẫn nhau.
+
+Thêm một điểm sẽ phát sinh **nếu làm ví**: hồ sơ nhận biết khách hàng phải giữ 5 năm theo Luật Phòng, chống rửa tiền 2022 (Điều 38), trong khi baseline xoá giấy tờ sau 12 tháng. Vì vậy `kyc_record` được thiết kế riêng, có thời hạn giữ riêng. Đề xuất DDL ở `passenger-consent-kyc-proposal.sql`, phân tích ở `wallet-payment-readiness.md`.
+
+---
+
+## 3. Thiết kế service
+
+### 3.1 Một codebase, ba deployment
+
+| Deployment (Spring profile) | Endpoint chính | Đặc điểm tải | Scale |
+|---|---|---|---|
+| `identity-auth` | login, register, OTP, social, passkey, device key, MFA | CPU nặng (Argon2id), burst lúc mở bán | HPA theo CPU, bulkhead riêng cho băm mật khẩu |
+| `identity-token` | refresh, logout, revoke, JWKS | Nhẹ, đều | HPA theo RPS, ít pod nhất vẫn là 2 |
+| `identity-admin` | SSO nhân viên, quản trị người dùng, vai trò, policy, job | Rất thấp, yêu cầu bảo mật cao | 2 pod, chỉ truy cập từ mạng nội bộ và VPN |
+
+Tách như vậy để ngày mở bán, login storm không làm refresh chậm đi, và để bề mặt tấn công của admin nhỏ nhất.
+
+### 3.2 Module trong identity-service
+
+Theo chuẩn 05-TECHSTACK §3.2: mỗi module có `api`, `application`, `domain`, `infrastructure`. Module chỉ gọi nhau qua `api`, không `@Transactional` bao trùm nhiều module, DTO, domain model, JPA entity là ba lớp tách biệt.
+
+| Module | Trách nhiệm | Bảng sở hữu |
+|---|---|---|
+| `account` | Vòng đời tài khoản, định danh, khoá/mở khoá | `user_account`, `user_identifier` |
+| `credential` | Mật khẩu, rehash, danh sách mật khẩu bị lộ. Giai đoạn ví: PIN thanh toán | `credential_password`, (giai đoạn ví) `credential_pin` |
+| `stepup` | Xác nhận giao dịch: tạo challenge gắn nội dung giao dịch, xác minh PIN hoặc chữ ký khoá thiết bị, cấp assertion một lần (mục 5.5, 7.6) | (Redis) |
+| `federation` | Social, VNeID, OIDC đối tác, liên kết tài khoản | `federated_identity`, `idp_config` |
+| `mfa` | OTP, TOTP, mã khôi phục, quyết định MFA theo rủi ro | `mfa_factor`, `mfa_recovery_code` |
+| `device` | Thiết bị, passkey, device key | `user_device`, `credential_key` |
+| `session` | Phiên, giới hạn 5 phiên, "Thiết bị của tôi" | `auth_session` |
+| `token` | Cấp, xoay vòng, thu hồi token, quản lý khoá ký | `signing_key` |
+| `rbac` | Vai trò, permission, phạm vi ABAC, duyệt bốn mắt | `role`, `permission`, `role_permission`, `user_role`, `role_assignment_request`, `staff_group_role_mapping` |
+| `policy` | Nạp và đánh giá policy YAML | `tenant`, `tenant_policy` |
+| `risk` | Rate limit, khoá tài khoản, tín hiệu bất thường | (Redis) |
+| `staffbroker` | OIDC với authentik, JIT, đồng bộ hồ sơ nhân viên, map group sang vai trò | `staff_profile` (dùng thêm `rbac`, `federation`) |
+
+### 3.3 Thư viện nền tảng dùng lại
+
+| Nhu cầu | Thư viện baseline |
+|---|---|
+| Sinh ULID, error model | `platform-core` |
+| Problem+json, correlation-id, versioning | `platform-web` |
+| JWKS cache, `SecurityContext`, mã hoá trường (`@Encrypted`) | `platform-security` |
+| Outbox, JPA auditing, soft delete | `platform-data` |
+| Producer/consumer idempotent, retry, DLQ | `platform-messaging` |
+| Rate limiter token bucket, cache | `platform-cache` |
+| `Idempotency-Key` cho đăng ký, thêm định danh | `platform-idempotency` |
+| Gửi OTP | `platform-integration` (SDK notification-service) |
+
+### 3.4 Job (job-service BC-19)
+
+| Job | Chu kỳ | Việc làm | Nguồn yêu cầu |
+|---|---|---|---|
+| `identity_disable_inactive` | Hằng ngày | Vô hiệu tài khoản nội bộ không hoạt động 90 ngày | BR-242 |
+| `identity_recertify_reminder` | Hằng tháng | Nhắc rà soát quyền chạm tiền mỗi 6 tháng | BR-242 |
+| `identity_mfa_deadline_lock` | Hằng ngày | Khoá vai trò nhạy cảm nếu quá 7 ngày chưa có MFA | EP-15-F-007 |
+| `identity_expire_role_request` | Hằng giờ | Hết hạn yêu cầu gán vai trò quá hạn | |
+| `identity_session_purge` | Hằng ngày | Xoá phiên quá hạn 90 ngày, ẩn danh IP/user_agent sau 12 tháng | 02-DB §15 |
+| `identity_staff_reconcile` | Hằng đêm | Đối chiếu danh sách nhân viên với authentik, vô hiệu người đã nghỉ mà bị lỡ sự kiện back-channel | §7.4 |
+| `identity_signing_key_rotate` | Theo lịch (đề xuất 90 ngày) | Chuyển trạng thái khoá theo bảng §5.4 | |
+
+---
+
+## 4. Dữ liệu
+
+### 4.1 PostgreSQL (PG-IDENTITY, schema `identity`)
+
+Chi tiết trong `identity-schema.sql` và `identity-erd.mermaid`. Điểm chính:
+
+| Nhóm | Bảng | Ghi chú |
+|---|---|---|
+| Realm | `tenant`, `signing_key`, `tenant_policy`, `idp_config` | PK `int identity` (master data ít dòng) |
+| Người dùng | `user_account`, `user_identifier`, `staff_profile` | PK ULID (uuid). `fillfactor=80` vì cập nhật nhiều. `staff_profile` chỉ có dòng cho nhân viên |
+| Xác thực | `credential_password`, `federated_identity`, `mfa_factor`, `mfa_recovery_code` | |
+| Thiết bị | `user_device`, `credential_key` | Passkey WebAuthn và device key dùng chung bảng |
+| Phiên | `auth_session` | Metadata bền vững. Refresh token KHÔNG lưu ở đây |
+| Phân quyền | `role`, `permission`, `role_permission`, `user_role`, `role_assignment_request`, `staff_group_role_mapping` | `user_role.scope` jsonb chứa phạm vi ABAC |
+
+**PII:** email và SĐT lưu `value_enc` (AES-256-GCM, DEK theo bảng, KEK ở Vault) và `value_hash` (HMAC-SHA256, blind index chỉ tìm khớp chính xác). Chuẩn hoá trước khi băm: email viết thường, SĐT về E.164.
+
+**Ẩn danh hoá:** khi nhận `passenger.pii.erased.v1`, `identity-admin` đặt `value_enc` và `value_hash` về NULL, `status = DELETED`, xoá credential, liên kết IdP, khoá thiết bị, thu hồi toàn bộ phiên. Không `DELETE` dòng `user_account` (giữ khoá cho audit).
+
+**Retention:** IP và user_agent trong `auth_session` ẩn danh sau 12 tháng. Audit sự kiện đăng nhập nằm ở BC-21.
+
+**Kích thước ước lượng:** `user_account` 10 triệu dòng khoảng 1 GB. `user_identifier` khoảng 3 GB. `auth_session` 20–30 triệu dòng khoảng 7 GB, dưới ngưỡng 50 triệu của P-05. Nếu vượt thì partition theo tháng.
+
+**Migration:** Flyway CLI, thư mục `db/migration/identity/`, lịch sử `flyway_schema_history_identity`, tên `V202610192100__identity_init_model.sql`. Cần có trước trong PG-IDENTITY: schema `platform`, hàm `platform.gen_uuid_v7()`, bảng `platform.outbox` (baseline §4.1).
+
+### 4.2 Redis Identity (khuyến nghị instance riêng)
+
+Tách khỏi Redis seat-hold và hàng đợi ảo của lõi vé, để đợt tăng tải lúc mở bán ở lõi không làm chậm đăng nhập. Chi phí hạ tầng cần xác nhận cùng OQ-01.
+
+| Key | Kiểu | TTL | Nội dung |
+|---|---|---|---|
+| `idn:sess:{sid}` | hash | hết hạn tuyệt đối của phiên | user, tenant, kênh, thiết bị, amr, family |
+| `idn:rt:{family}` | hash | 30 ngày trượt | `cur_hash`, `prev_hash`, `rotated_at`. Xoay vòng bằng Lua CAS |
+| `idn:usess:{uid}` | set | theo phiên | Danh sách sid, giới hạn 5 phiên, logout-all |
+| `idn:deny:jti:{jti}` | string | 15 phút | Thu hồi một token |
+| `idn:deny:sid:{sid}` | string | 15 phút | Thu hồi cả phiên |
+| `idn:deny:uid:{uid}` | string | 15 phút | Mốc epoch giây: token có `iat <= mốc` bị từ chối |
+| `idn:mfa:{mfaToken}` | hash | 5 phút | Trạng thái đăng nhập đang chờ MFA |
+| `idn:otp:{purpose}:{idHash}` | hash | 5 phút | hash OTP, số lần thử |
+| `idn:otp:cd:{idHash}` | string | 60 giây | Cooldown gửi lại |
+| `idn:rl:{scope}:{key}` | token bucket | theo cửa sổ | Rate limit theo IP, tài khoản, SĐT, thiết bị |
+| `idn:lock:{uid}` | string | 15 phút | Khoá đăng nhập sau 5 lần sai |
+| `idn:chal:{id}` | string | 2 phút | Challenge WebAuthn hoặc device key, dùng một lần |
+| `idn:oidc:{state}` | hash | 10 phút | state, nonce, PKCE verifier |
+| `idn:stepup:{challengeId}` | hash | 2 phút | Challenge xác nhận giao dịch: `sub`, `sid`, `txn_hash`, mức yêu cầu, nonce. Dùng một lần (giai đoạn ví) |
+| `idn:pin:fail:{uid}` | string | 15 phút trượt | Bộ đếm PIN sai (giai đoạn ví) |
+| `idn:otp:lock:{idHash}` | string | 30 phút | Khoá xác thực OTP sau 3 lần sai (BR-100) |
+
+**Mất Redis hoàn toàn:** người dùng phải đăng nhập lại (refresh token không khôi phục được). Giảm thiểu: Sentinel, AOF `everysec`, và bảo vệ chống login storm sau sự cố (rate limit + hàng đợi ở bước login). Vì ghi refresh chỉ khoảng 55–110/s ở mục tiêu 1 triệu DAU, nếu muốn có thể đảo ngược: PG làm nguồn chính, Redis làm cache. Chưa cần ở MVP.
+
+---
+
+## 5. Token và phiên
+
+### 5.1 Access token (JWT ES256, 15 phút)
+
+| Claim | Khách hàng | Nhân viên | Ghi chú |
+|---|---|---|---|
+| `iss` | `https://<host>/t/ticket-customer` | `https://<host>/t/ticket-staff` | Theo tenant |
+| `sub` | user id | user id | = `identity.user_account.id` |
+| `aud` | `ticket-platform` | `ticket-platform` | |
+| `jti`, `sid` | có | có | |
+| `chn` | `WEB`, `APP`, `MOMO`... | `POS`, `BO` | Gateway đặt `X-Channel-Id` |
+| `amr` | `pwd`, `otp`, `passkey`, `devkey`, `fed` | thêm `mfa` | |
+| `acr` | `1`, `2`, `3` | `2` (có MFA) | Độ mạnh xác thực của phiên: 1 một yếu tố, 2 hai yếu tố hoặc passkey, 3 khoá gắn thiết bị có xác minh sinh trắc. **Không phải mức KYC** |
+| `auth_time` | có | có | Thời điểm xác thực gần nhất. Dùng cho yêu cầu "đã xác thực trong N phút" |
+| `scope` | `booking:self`... | | Webview đối tác chỉ `booking:self` |
+| `roles`, `perms` | không | có | Chỉ nhúng cho nhân viên, vài chục permission |
+| `attrs` | không | `{branchIds, counterIds, routeIds}` | Gateway đặt `X-Branch-Id` |
+
+Khách hàng không nhúng permission: quyền của hành khách gần như cố định, và token của 10 triệu người cần nhỏ.
+
+Ghi chú cài đặt: `acr` là chuỗi `"1"|"2"|"3"`; token không có claim `tenant` hay `channel` (tenant lấy từ `iss`, kênh là `chn`); `aud` luôn là `ticket-platform`.
+
+### 5.2 Refresh token và xoay vòng
+
+- Opaque, 30 ngày trượt, lưu băm ở `idn:rt:{family}`.
+- Web: cookie `HttpOnly; Secure; SameSite=Strict`. Mobile: Keychain hoặc Keystore.
+- **Xoay vòng bằng Lua (nguyên tử):**
+  - Khớp `cur_hash`: đặt `prev_hash = cur_hash`, `cur_hash = mới`, trả OK.
+  - Khớp `prev_hash` trong **cửa sổ ân hạn 10 giây** (mạng chập chờn, phản hồi bị mất): xoay vòng lần nữa, trả OK.
+  - Khớp `prev_hash` quá cửa sổ, hoặc không khớp gì: **phát hiện dùng lại**, thu hồi họ token, đưa `sid` vào denylist, phát `identity.auth.token_reuse_detected.v1`, cảnh báo chủ tài khoản.
+- Client phải **single-flight** khi refresh (một request tại một thời điểm), nếu không hai request song song sẽ tự gây ra cảnh báo giả.
+
+### 5.3 Thu hồi
+
+| Tình huống | Hành động | Hiệu lực |
+|---|---|---|
+| Logout một thiết bị | Xoá `sess`, `rt`; denylist `sid` | Tức thời trên route nhạy cảm, tối đa 15 phút ở route thường |
+| Logout-all, đổi mật khẩu, nghi đánh cắp | Denylist `uid` (mốc `nbf`) + xoá mọi `sid` | Như trên |
+| Vô hiệu tài khoản nhân viên | Như logout-all | **≤ 60 giây** vì backoffice luôn kiểm tra denylist |
+| Quá 5 phiên | Thu hồi phiên cũ nhất, `revoke_reason = SESSION_LIMIT` | |
+
+Giá trị `idn:deny:uid:{uid}` là epoch giây lúc thu hồi; gateway từ chối token có `iat <= mốc`. Mốc chỉ tiến lên và được đặt cả khi người dùng không còn phiên nào.
+
+Gateway chỉ gọi MGET denylist cho **route nhạy cảm** (thanh toán, hoàn tiền, đổi thông tin) và **toàn bộ backoffice**, đúng baseline §13.1. Route đọc thông thường không chạm Redis, nên 15k RPS không phát sinh thêm tải.
+
+### 5.4 Xoay khoá ký
+
+| Trạng thái | Trong JWKS? | Dùng để ký? | Điều kiện chuyển |
+|---|---|---|---|
+| `PENDING` | Có | Không | Publish trước ≥ **10 phút** (bằng TTL cache JWKS) rồi mới chuyển ACTIVE |
+| `ACTIVE` | Có | Có | Mỗi tenant đúng 1 khoá ACTIVE |
+| `VERIFY_ONLY` | Có | Không | Giữ ≥ **25 phút** sau lần ký cuối (15 phút TTL token + 10 phút cache) |
+| `RETIRED` | Không | Không | |
+
+Private key không nằm trong DB: `private_key_ref` trỏ Vault. Vault phải sẵn sàng trước Sprint 3 (Q-11).
+
+### 5.5 Assertion xác nhận giao dịch (chuẩn bị cho ví)
+
+Token đăng nhập chỉ nói "người này đã đăng nhập". Với giao dịch tiền cần thêm bằng chứng "người này đồng ý **đúng giao dịch này**". Đây là assertion riêng, ngắn hạn, gắn với nội dung giao dịch.
+
+| Claim | Giá trị | Ghi chú |
+|---|---|---|
+| `iss`, `sub`, `sid` | như token đăng nhập | Cùng khoá ký và JWKS của realm |
+| `aud` | `payment` (hoặc `wallet`) | Không dùng lại được ở service khác |
+| `txn_hash` | SHA-256 của nội dung giao dịch chuẩn hoá (số tiền, nguồn tiền, người nhận, mã tham chiếu) | Payment tính lại và so khớp, lệch thì từ chối |
+| `acr` | `2` hoặc `3` | Mức thực sự đạt được ở lần xác nhận này |
+| `amr` | `pin`, `devkey`, `passkey`, `otp` | |
+| `dev` | `user_device_id` | Để ví kiểm tra thiết bị đã gắn |
+| `exp` | 120 giây | |
+| `jti` | duy nhất | Payment lưu `jti` đã dùng, chỉ nhận một lần |
+
+Nguyên tắc: **ví hoặc payment quyết định mức cần thiết** (theo số tiền, mức KYC, rủi ro, quy định). Identity chỉ thực thi mức được yêu cầu và chứng thực kết quả. Ngưỡng số tiền không nằm trong Identity.
+
+Thiết bị gắn khoá phải thoả: khoá nằm trong Secure Enclave hoặc Keystore, ký challenge cần xác minh người dùng (sinh trắc hoặc mã máy), và nội dung giao dịch hiển thị trên màn hình chính là nội dung được băm (người dùng ký đúng cái mình thấy).
+
+---
+
+## 6. Policy theo tenant (YAML, versioned)
+
+Lưu ở `tenant_policy`, nạp bản `ACTIVE`, cache Caffeine 60 giây. Ngưỡng tiền và số liệu nghiệp vụ lấy từ tham số hệ thống BC-20, không hard-code ở đây.
+
+```yaml
+# tenant: ticket-customer
+version: 1
+password:
+  minLength: 10
+  algorithm: ARGON2ID
+  paramsVersion: 1          # tăng khi nâng tham số. Login sẽ rehash nếu thấp hơn
+  checkBreached: true
+lockout:
+  maxFailures: 5            # sai 5 lần
+  lockDuration: 15m         # khoá 15 phút, gửi cảnh báo cho chủ tài khoản
+  notifyOwner: true
+token:
+  accessTtl: 15m
+  refreshTtl: 30d
+  reuseGrace: 10s
+session:
+  maxActivePerUser: 5
+mfa:
+  mode: RISK_BASED
+  triggers: [NEW_DEVICE, GEO_VELOCITY, SENSITIVE_ACTION]
+  sensitiveActions: [CHANGE_PHONE, CHANGE_EMAIL, REFUND_HIGH_VALUE]   # ngưỡng lấy từ tham số hệ thống
+  factors: [SMS, EMAIL, TOTP, PASSKEY, DEVICE_KEY]
+registration:
+  requiredIdentifier: PHONE # BR-099: SĐT VN đã xác thực OTP là định danh chính, email tuỳ chọn
+  verifyBeforeFirstHold: true   # tài khoản tạo từ social phải xác thực SĐT trước khi giữ chỗ
+  guestCheckout: true       # khách vãng lai vẫn mua được, không cần tài khoản
+otp:
+  length: 6
+  ttl: 5m
+  maxAttempts: 3            # BR-100: sai 3 lần thì khoá
+  lockDuration: 30m         # khoá xác thực 30 phút cho định danh đó
+  resendCooldown: 60s
+  maxPerIdentifierPerHour: 5
+  maxPerIpPerHour: 20
+federation:
+  providers: [GOOGLE, APPLE, FACEBOOK, VNEID]
+  linkOnlyIfEmailVerifiedBothSides: true
+partnerChannels:            # đăng nhập từ webview đối tác (EP-08-F-002, 2b)
+  MOMO:   { scopes: [booking:self] }
+  GPBANK: { scopes: [booking:self] }
+# --- Khối dưới đây chỉ bật ở giai đoạn ví (feature flag). Ngưỡng số tiền KHÔNG đặt ở đây. ---
+pin:
+  enabled: false
+  length: 6
+  maxFailures: 5
+  lockDuration: 30m
+  forbidSimplePatterns: true     # 123456, 000000, ngày sinh...
+stepUp:
+  enabled: false
+  assertionTtl: 120s
+  tiers:                         # payment/ví chọn tier theo số tiền, KYC, rủi ro. Identity chỉ thực thi
+    T1: { accept: [PIN, DEVICE_KEY, PASSKEY] }
+    T2: { accept: [DEVICE_KEY, PASSKEY], requireUserVerification: true, requireBoundDevice: true }
+  sensitiveActions: [LINK_PAYMENT_SOURCE, UNLINK_PAYMENT_SOURCE, CHANGE_PIN, CHANGE_PHONE, WITHDRAW_TO_BANK]
+deviceBinding:
+  enabled: false
+  maxBoundDevicesPerUser: 3
+  newDeviceCooldown: 24h         # phát sự kiện để ví hạ hạn mức, Identity không tự quyết hạn mức
+```
+
+```yaml
+# tenant: ticket-staff
+version: 1
+token:
+  accessTtl: 15m
+session:
+  idleTtl: 30m
+  absoluteTtl: 8h           # BR-101: phiên backoffice và POS hết hạn sau 8 giờ hoặc khi chốt ca
+  closeOnShiftClose: [POS]  # nhận pos.shift.closed.v1 thì thu hồi phiên POS của ca đó
+  maxActivePerUser: 3
+sso:
+  provider: AUTHENTIK
+  requireAmr: [mfa]         # authentik phải xác nhận đã MFA
+  jitProvision: true
+  groupClaim: groups
+roles:
+  sensitive: [REFUND_APPROVER, OPS_MANAGER, SYSTEM_ADMIN]   # cần duyệt bốn mắt, không tự cấp qua group
+  fourEyesApproval: true
+  mfaSetupDeadline: 7d
+lifecycle:
+  disableAfterInactive: 90d
+  recertifyEvery: 6m
+  revokeSessionsOnDisableWithin: 60s
+stepUp:
+  actions: [REFUND_APPROVE, OPS_RUN_CANCEL, USER_ADMIN]
+  maxAge: 10m               # phải xác thực lại trong 10 phút gần nhất
+```
+
+---
+
+## 7. Luồng xác thực
+
+### 7.1 Khách hàng: mật khẩu và MFA theo rủi ro
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant G as api-gateway
+    participant A as identity-auth
+    participant R as Redis Identity
+    participant P as PG-IDENTITY
+    participant N as notification-service
+
+    C->>G: POST /api/v1/auth/login kem identifier, password, deviceId
+    G->>A: forward
+    A->>R: Kiem tra rate limit va khoa tai khoan
+    A->>P: Tra user_identifier bang blind index
+    A->>A: Verify Argon2id tren pool rieng, rehash neu params_version cu
+    A->>A: Danh gia rui ro theo policy - thiet bi moi, dia ly, kenh
+    alt Can MFA
+        A->>R: Luu mfa_token TTL 5 phut
+        A->>N: Gui OTP qua SMS hoac email
+        A-->>C: 202 mfaRequired kem mfaToken va danh sach phuong thuc
+        C->>G: POST /api/v1/auth/mfa/verify
+        G->>A: forward
+        A->>R: Kiem tra hash OTP va so lan thu
+    end
+    A->>P: Ghi auth_session va cap nhat user_device
+    A->>R: Tao sess, rt family, them vao usess
+    A->>P: Ghi outbox identity.auth.login_succeeded.v1
+    A-->>C: 200 accessToken 15 phut va refreshToken 30 ngay
+```
+
+### 7.2 Xoay vòng refresh token
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant G as api-gateway
+    participant T as identity-token
+    participant R as Redis Identity
+
+    C->>G: POST /api/v1/auth/refresh kem refreshToken
+    G->>T: forward
+    T->>R: Lua xoay vong tren rt family
+    alt Khop token hien tai
+        R-->>T: OK da xoay vong
+        T-->>C: accessToken moi va refreshToken moi
+    else Khop token truoc trong 10 giay an han
+        R-->>T: OK xoay vong lan nua
+        T-->>C: accessToken moi va refreshToken moi
+    else Dung lai token cu qua an han
+        R-->>T: REUSE_DETECTED
+        T->>R: Them sid vao denylist va xoa family
+        T->>T: Ghi outbox identity.auth.token_reuse_detected.v1
+        T-->>C: 401 IDN-4012
+    end
+```
+
+### 7.3 Đăng nhập sinh trắc (FaceID, vân tay) bằng khóa gắn thiết bị
+
+Server **không nhận** dữ liệu khuôn mặt hay vân tay. Sinh trắc chỉ mở khóa private key trong Secure Enclave (iOS) hoặc Keystore (Android).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as App
+    participant G as api-gateway
+    participant A as identity-auth
+    participant R as Redis Identity
+    participant P as PG-IDENTITY
+
+    Note over C,P: Dang ky mot lan sau khi da dang nhap - app tao cap khoa, gui public key
+    C->>G: POST /api/v1/auth/device-key/challenge
+    G->>A: forward
+    A->>R: Tao challenge TTL 2 phut, dung mot lan
+    A-->>C: challenge
+    C->>C: FaceID hoac van tay mo khoa private key, ky challenge
+    C->>G: POST /api/v1/auth/device-key/login kem credentialId va signature
+    G->>A: forward
+    A->>R: Lay va xoa challenge
+    A->>P: Lay public_key, kiem tra thiet bi con ACTIVE
+    A->>A: Verify chu ky va sign_count
+    A->>P: Cap nhat last_used_at, ghi auth_session
+    A-->>C: 200 token voi amr devkey
+```
+
+Web dùng passkey WebAuthn (thư viện `webauthn4j`). Đường đi giống hệt, khác ở định dạng challenge và phản hồi.
+
+### 7.4 Nhân viên: SSO qua authentik
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Backoffice SPA
+    participant G as api-gateway
+    participant S as identity-admin
+    participant K as authentik
+    participant E as Entra ID
+    participant P as PG-IDENTITY
+
+    B->>G: GET /backoffice/v1/auth/sso/login
+    G->>S: forward
+    S->>S: Tao state, nonce, PKCE verifier, luu Redis
+    S-->>B: 302 sang authentik
+    B->>K: Authorization Code + PKCE
+    K->>E: Federate dang nhap va MFA
+    E-->>K: Xac thuc xong
+    K-->>B: 302 ve callback kem code
+    B->>G: GET /backoffice/v1/auth/sso/callback
+    G->>S: forward
+    S->>K: Doi code lay id_token qua back-channel
+    S->>S: Verify id_token, kiem tra amr co mfa
+    S->>P: JIT tao user_account va federated_identity neu lan dau
+    S->>P: Map group sang role, vai tro nhay cam khong tu cap
+    S-->>B: Session cookie HttpOnly va accessToken 15 phut
+```
+
+Quy tắc phân quyền khi SSO:
+- Group chỉ tự cấp được vai trò **không nhạy cảm và không cần phạm vi** (`is_auto_grant`). Vai trò quầy cần `branchId` nên do admin gán, hệ thống trả `IDN-4221 SCOPE_REQUIRED` nếu thiếu.
+- Vai trò nhạy cảm đi qua `role_assignment_request`, cần admin thứ hai duyệt, trạng thái `PENDING_MFA` cho tới khi người dùng có `amr=mfa`.
+- Nhân viên nghỉ việc: authentik vô hiệu tài khoản, gửi back-channel logout, Identity thu hồi phiên. Job đêm đối chiếu lại danh sách để bắt trường hợp mất sự kiện.
+
+### 7.5 Quy tắc liên kết tài khoản social
+
+| Tình huống | Xử lý |
+|---|---|
+| IdP trả email đã xác thực, trùng email đã xác thực của tài khoản có sẵn | Liên kết sau khi xác nhận lại bằng một yếu tố đang có (OTP hoặc mật khẩu) |
+| IdP trả email **chưa** xác thực | Không liên kết tự động. Tạo tài khoản mới hoặc yêu cầu xác thực email |
+| Apple "Hide My Email" | Dùng `sub` làm khoá. Email relay xem như đã xác thực nhưng không dùng để gộp |
+| Đã có Google/Facebook trên iOS | App Store yêu cầu thêm Sign in with Apple |
+| VNeID | Lưu liên kết ở `federated_identity`. Mức KYC do BC-08 quản lý |
+
+### 7.6 Xác nhận giao dịch gắn nội dung (giai đoạn ví)
+
+Dùng khi thanh toán bằng ví, nạp tiền, liên kết hoặc gỡ nguồn tiền, rút tiền. Chưa bật ở MVP nhưng hợp đồng được chốt sớm để payment và app không phải đổi sau.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as App
+    participant Y as payment-service hoac vi
+    participant A as identity-auth
+    participant R as Redis Identity
+
+    C->>Y: POST tao giao dich - so tien, nguon tien, nguoi nhan
+    Y->>Y: Quyet dinh tier theo so tien, KYC, rui ro
+    Y->>A: POST /internal/v1/stepup/challenges - sub, sid, txnHash, tier
+    A->>R: Luu challenge TTL 2 phut, dung mot lan
+    A-->>Y: challengeId, nonce, cac phuong thuc duoc chap nhan
+    Y-->>C: 403 IDN-4033 STEP_UP_REQUIRED kem challengeId, nonce, noi dung can ky
+    C->>C: Hien thi dung noi dung giao dich, nguoi dung xac nhan bang PIN hoac FaceID
+    C->>A: POST /api/v1/auth/step-up/verify - challengeId, PIN hoac chu ky tren nonce va txnHash
+    A->>R: Lay va xoa challenge
+    A->>A: Kiem tra thiet bi con ACTIVE, verify chu ky va sign_count, hoac PIN va gioi han thu
+    A-->>C: assertion JWT 120 giay, aud payment
+    C->>Y: POST xac nhan giao dich kem assertion
+    Y->>Y: Verify JWKS, so khop txn_hash, jti chua dung, acr dat tier
+    Y-->>C: Ket qua
+```
+
+- Ví và payment **không bao giờ nhận PIN hay dữ liệu sinh trắc**. Chúng chỉ nhận assertion.
+- Mất mạng giữa bước 11 và 12: client gọi lại bước 11 với cùng `Idempotency-Key`. Assertion hết hạn thì xin challenge mới. Payment idempotent theo giao dịch nên không trừ tiền hai lần.
+- Redis lỗi thì không tạo được challenge: giao dịch tiền bị từ chối (`IDN-5031`, fail-closed).
+
+---
+
+## 8. API
+
+Theo 05-TECHSTACK §4: tiền tố `/api/v1`, header `Idempotency-Key`, `X-Channel-Id`, `X-Correlation-Id`, lỗi problem+json.
+
+### 8.1 Công khai (qua gateway)
+
+| Phương thức, đường dẫn | Mục đích | Deployment |
+|---|---|---|
+| `POST /api/v1/auth/register` | Đăng ký bằng SĐT + (`otp` hoặc `registrationTicket`, đúng một trong hai) + danh sách consent. 201; `IDN-4091` nếu SĐT đã có tài khoản; `IDN-4223` nếu thiếu consent bắt buộc hoặc sai phiên bản văn bản; `IDN-4016` nếu vé sai hoặc hết hạn | auth |
+| `POST /api/v1/auth/login` | Mật khẩu. Trả 200 hoặc 202 (cần MFA) | auth |
+| `POST /api/v1/auth/mfa/verify` | Hoàn tất MFA | auth |
+| `POST /api/v1/auth/otp/send`, `/otp/verify` | Gửi OTP; `/otp/verify` chỉ đăng nhập tài khoản có sẵn. SĐT chưa đăng ký thì trả `IDN-4042` kèm `registrationTicket` (dùng một lần, 10 phút, gắn với SĐT đó) để client gọi `/register` mà không phải xin OTP thứ hai | auth |
+| `GET /api/v1/auth/social/{provider}/authorize` | Bắt đầu OIDC (web) | auth |
+| `POST /api/v1/auth/social/{provider}/exchange` | App gửi id_token đã lấy từ SDK | auth |
+| `POST /api/v1/auth/passkey/register/options`, `/verify` | Đăng ký passkey (web) | auth |
+| `POST /api/v1/auth/passkey/login/options`, `/verify` | Đăng nhập passkey | auth |
+| `POST /api/v1/auth/device-key/register`, `/challenge`, `/login` | Khóa gắn thiết bị (mobile) | auth |
+| `POST /api/v1/auth/partner-oidc/{channelCode}/callback` | Đăng nhập từ webview đối tác, chỉ cấp `booking:self` | auth |
+| `POST /api/v1/auth/step-up/verify` | Hoàn tất xác nhận giao dịch, trả assertion (giai đoạn ví) | auth |
+| `PUT /api/v1/me/pin` | Đặt hoặc đổi PIN thanh toán, yêu cầu step-up (giai đoạn ví) | auth |
+| `POST /api/v1/auth/password/forgot`, `/reset` | Quên mật khẩu | auth |
+| `POST /api/v1/auth/refresh` | Xoay vòng token | token |
+| `POST /api/v1/auth/logout`, `/logout-all` | Đăng xuất | token |
+| `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{sid}` | "Thiết bị của tôi" | token |
+| `PUT /api/v1/me/password`, `POST /api/v1/me/identifiers`, `POST /api/v1/me/federated/{provider}` | Quản lý tài khoản (yêu cầu step-up MFA) | auth |
+| `GET /t/{tenant}/.well-known/jwks.json` | JWKS cho gateway và `platform-security` | token |
+
+### 8.2 Backoffice và quản trị
+
+| Phương thức, đường dẫn | Mục đích |
+|---|---|
+| `GET /backoffice/v1/auth/sso/login`, `/sso/callback` | SSO nhân viên |
+| `POST /backoffice/v1/auth/step-up` | Xác thực lại cho thao tác nhạy cảm |
+| `GET`, `POST /api/v1/admin/users` | Tìm kiếm, tạo trước (pre-provision) người dùng |
+| `PUT /api/v1/admin/users/{id}/roles` | Gán vai trò kèm phạm vi (SRS F-007) |
+| `POST /api/v1/admin/users/{id}/disable`, `/enable` | Vô hiệu hoá, thu hồi phiên ≤ 60 giây |
+| `GET /api/v1/admin/role-matrix`, `POST /api/v1/admin/users/{id}/simulate` | Ma trận vai trò x permission, mô phỏng "làm được X không" |
+| `POST /api/v1/admin/role-assignments/{id}/approve`, `/reject` | Duyệt bốn mắt |
+| `GET`, `PUT /api/v1/admin/policies` | Quản lý policy theo version |
+| `POST /api/v1/admin/signing-keys/rotate` | Khởi động xoay khoá |
+
+### 8.3 Nội bộ (`/internal/v1`, mTLS, không ra Nginx)
+
+| Đường dẫn | Mục đích |
+|---|---|
+| `POST /internal/v1/sessions/{sid}/revoke` | Thu hồi từ fraud hoặc vận hành |
+| `POST /internal/v1/tokens/introspect` | Phương án dự phòng khi gateway không verify được |
+| `GET /internal/v1/users/{id}/authz-context` | Vai trò, permission, phạm vi hiện hành |
+| `GET /internal/v1/users/{id}/contacts` | SĐT và email giải mã, **chỉ cho passenger**, mTLS theo danh tính service, giới hạn tốc độ, audit mọi lần gọi |
+| `POST /internal/v1/stepup/challenges` | payment hoặc ví xin challenge gắn giao dịch (giai đoạn ví) |
+| `GET /internal/v1/users/{id}/devices/{deviceId}/binding` | Thiết bị đã gắn khoá chưa, từ lúc nào, đã xác minh sinh trắc chưa (giai đoạn ví) |
+
+### 8.4 Mã lỗi (định dạng `<PREFIX>-<HTTP><SEQ>`)
+
+| Mã | HTTP | Ý nghĩa |
+|---|---|---|
+| `IDN-4011` | 401 | Sai thông tin đăng nhập (không nói rõ sai tên hay mật khẩu) |
+| `IDN-4012` | 401 | Refresh token không hợp lệ, hết hạn hoặc bị dùng lại |
+| `IDN-4013` | 401 | Phiên đã bị thu hồi |
+| `IDN-4031` | 403 | Thiếu permission hoặc ngoài phạm vi ABAC |
+| `IDN-4032` | 403 | Vai trò nhạy cảm cần MFA |
+| `IDN-4015` | 401 | OTP sai hoặc hết hạn |
+| `IDN-4016` | 401 | Vé đăng ký sai, hết hạn hoặc đã dùng |
+| `IDN-4041` | 404 | Không tìm thấy dữ liệu |
+| `IDN-4042` | 404 | SĐT chưa đăng ký tài khoản (đăng nhập OTP) |
+| `IDN-4091` | 409 | Định danh đã tồn tại |
+| `IDN-4222` | 422 | Dữ liệu không hợp lệ (gồm mã consent lạ, trùng, quá 20 mục) |
+| `IDN-4223` | 422 | Thiếu consent bắt buộc hoặc sai phiên bản văn bản hiện hành |
+| `IDN-4221` | 422 | `SCOPE_REQUIRED`: vai trò cần phạm vi nhưng không khai |
+| `IDN-4014` | 401 | Xác nhận giao dịch sai (PIN hoặc chữ ký không hợp lệ) |
+| `IDN-4033` | 403 | `STEP_UP_REQUIRED`: cần xác nhận giao dịch (kèm `challengeId`) |
+| `IDN-4101` | 410 | Challenge đã dùng hoặc hết hạn |
+| `IDN-4231` | 423 | Tài khoản đang bị khoá do sai mật khẩu |
+| `IDN-4232` | 423 | PIN thanh toán bị khoá |
+| `IDN-4233` | 423 | Xác thực OTP bị khoá 30 phút sau 3 lần sai (BR-100) |
+| `IDN-4291` | 429 | Vượt giới hạn (kèm `Retry-After`) |
+| `IDN-5001` | 500 | Lỗi không lường trước (không lộ chi tiết) |
+| `IDN-5031` | 503 | Redis hoặc dịch vụ phụ thuộc không sẵn sàng (fail-closed) |
+
+---
+
+## 9. Sự kiện và tích hợp
+
+Topic theo mẫu `<miền>.<thực thể>.<sự kiện>.v1`, CloudEvents, JSON Schema, tương thích `BACKWARD`.
+
+| Topic | Producer | Consumer | Mục đích |
+|---|---|---|---|
+| `identity.user.registered.v1` | identity-auth | passenger (BC-08) | Tạo hồ sơ hành khách, giữ `user_ref`, ghi consent. **Không chứa PII** (mục 2.3) |
+| `identity.user.contact_changed.v1` | identity-auth | passenger | Đổi SĐT hoặc email: passenger lấy lại qua API nội bộ. Không chứa giá trị mới |
+| `identity.device.bound.v1`, `identity.device.revoked.v1` | identity-auth | audit, risk, ví | Gắn hoặc gỡ khoá thiết bị. Ví dùng để hạ hạn mức thiết bị mới (giai đoạn ví) |
+| `identity.credential.changed.v1` | identity-auth | audit, risk, notification | Đổi mật khẩu, PIN, MFA. Cảnh báo cho chủ tài khoản |
+| `identity.stepup.verified.v1`, `identity.stepup.failed.v1` | identity-auth | audit, risk | Dấu vết xác nhận giao dịch, chống dò PIN (giai đoạn ví) |
+| `pos.shift.closed.v1` | pos (BC-10) | identity-admin | Thu hồi phiên POS của ca (BR-101) |
+| `identity.user.disabled.v1` | identity-admin | pos, opsmonitoring, audit | Chấm dứt ca, ghi nhận |
+| `identity.auth.login_succeeded.v1`, `identity.auth.login_failed.v1` | identity-auth | audit, risk | Audit và phát hiện bất thường |
+| `identity.auth.token_reuse_detected.v1` | identity-token | audit, notification | Cảnh báo bảo mật cho chủ tài khoản |
+| `identity.contacts.accessed.v1` | identity-auth | audit | Dấu vết mỗi lần passenger đọc SĐT/email giải mã: `userId`, `caller`, `accessedAt`. Không chứa PII |
+| `identity.session.revoked.v1` | identity-token, identity-admin | audit | |
+| `identity.role.assigned.v1`, `identity.role.revoked.v1` | identity-admin | audit | Dấu vết phân quyền |
+| `passenger.pii.erased.v1` | passenger | identity-admin | Ẩn danh hoá định danh, thu hồi phiên |
+
+Tích hợp khác:
+- **Danh mục consent (passenger là chủ):** Identity gọi `GET /internal/v1/consent-purposes` của passenger qua mTLS, nhận mảng `{purposeCode, required, policyVersion}` của các mục đích đang hoạt động. Hợp đồng do Identity đề xuất, passenger cần cài: xem `docs/passenger/consent-purposes-contract.md`. `/register` dựa vào danh mục này để kiểm consent; cache 5 phút, passenger lỗi thì dùng bản cũ tối đa 1 giờ rồi trả 503 `IDN-5031`.
+- **notification-service (BC-17):** Identity sinh và kiểm tra OTP, notification chỉ gửi. Gọi qua SDK `platform-integration`.
+- **Đối tác (MoMo, GPBank, Techcombank):** API server-to-server đi qua Partner Gateway, không qua Identity. Identity chỉ tham gia khi người dùng mở webview trong app đối tác và cần phiên hạn chế (`booking:self`).
+- **Chatbot (BC-14, kênh `BOT`):** dùng token của chính người dùng, không có quyền riêng.
+
+---
+
+## 10. Phi chức năng, vận hành, bảo mật
+
+### 10.1 Dung lượng (giả định, cần benchmark)
+
+Giả định: online đồng thời 5–10% DAU, access token 15 phút, 10–20% DAU phải đăng nhập tương tác mỗi ngày.
+
+| Hạng mục | 300k DAU | 1M DAU |
+|---|---|---|
+| Online đồng thời | 15–30k | 50–100k |
+| Refresh | 17–33/s | 55–110/s |
+| Login tương tác mỗi ngày | 30–60k | 100–200k |
+| Login đỉnh ngày mở bán | 20–50/s | 100–400/s |
+| CPU cho băm mật khẩu (50–100ms mỗi lần) | 3–5 core | 20–40 core (autoscale) |
+| Redis Identity | khoảng 1 GB | khoảng 3 GB |
+| PG-IDENTITY | 1 primary + 1 replica | như trái |
+
+Argon2id dùng nhiều bộ nhớ: 500 lần/s x 0,1 giây x 19 MiB khoảng 1 GiB bộ nhớ đồng thời. Chọn tham số `m`, `t`, `p` theo benchmark trên đúng phần cứng (khởi điểm OWASP: m=19 MiB, t=2, p=1).
+
+Giai đoạn ví: xác nhận giao dịch bằng chữ ký khoá thiết bị là ECDSA, rẻ hơn băm mật khẩu nhiều lần. Xác nhận bằng PIN dùng Argon2id nên tính như một lần login và dùng chung bulkhead băm. Tải theo số giao dịch thanh toán, cần ước lượng lại khi có số liệu ví.
+
+### 10.2 Giảm tải ngày mở bán
+
+1. Cho tìm chuyến và xem chỗ trống ở dạng ẩn danh. Chỉ bắt đăng nhập ở bước giữ ghế.
+2. Refresh token dài ngày để phần lớn người dùng không phải nhập mật khẩu.
+3. Khuyến khích đăng nhập sẵn trước giờ mở bán, ưu tiên passkey và device key (không tốn băm).
+4. Pod `identity-auth` có bulkhead và hàng đợi giới hạn cho băm mật khẩu. Hết chỗ thì trả `IDN-4291` kèm `Retry-After`, không để treo.
+
+### 10.3 Khi Redis lỗi
+
+| Thành phần | Hành vi | Lý do |
+|---|---|---|
+| Route nhạy cảm và toàn bộ backoffice | **Từ chối** (fail-closed) | Không kiểm tra được denylist thì không được phép |
+| Xác nhận giao dịch tiền (giai đoạn ví) | **Từ chối** (fail-closed) | Không tạo được challenge một lần thì không được xác nhận giao dịch |
+| Route thường | Không bị ảnh hưởng | Không dùng Redis, chỉ verify chữ ký |
+| Login, refresh | `IDN-5031` | Cần Redis. Người dùng còn token còn hạn vẫn dùng được route thường tới khi hết 15 phút |
+| Rate limit | Giới hạn cục bộ bằng Caffeine ở mức chặt hơn | Tránh mở toang khi Redis lỗi |
+
+### 10.4 Quan sát
+
+Metric (Micrometer): `identity_login_total{method,result}`, `identity_login_duration_seconds`, `identity_hash_queue_depth`, `identity_refresh_reuse_total`, `identity_otp_sent_total{channel,provider}`, `identity_denylist_hit_total`, `identity_redis_unavailable_total`.
+
+Log: tuyệt đối không ghi token, mật khẩu, OTP, email, SĐT (enforce bằng logback filter). Dùng `sid`, `uid`, `X-Correlation-Id` để truy vết trong ELK.
+
+Cảnh báo (mỗi cảnh báo đủ ngưỡng, cửa sổ, người nhận, mức độ, hành động theo BR-247):
+
+| Cảnh báo | Ngưỡng và cửa sổ | Người nhận | Mức | Hành động đề xuất |
+|---|---|---|---|---|
+| Login thất bại tăng đột biến | > 30% trong 5 phút | Trực ca bảo mật | P2 | Nghi credential stuffing: bật captcha, siết rate limit theo IP |
+| Phát hiện dùng lại refresh token | > 20 lần trong 10 phút | Trực ca bảo mật | P2 | Kiểm tra lỗi client single-flight hoặc tấn công |
+| Hàng đợi băm mật khẩu đầy | `identity_hash_queue_depth` > 80% trong 3 phút | Trực ca hạ tầng | P2 | Tăng replica `identity-auth` |
+| Redis Identity không sẵn sàng | > 1 phút | Trực ca hạ tầng | P1 | Chuyển Sentinel, kiểm tra sự cố |
+| Chi phí SMS bất thường | OTP gửi > 3 lần mức nền trong 15 phút | Trực ca bảo mật + Trưởng nhóm | P2 | Nghi SMS pumping: chặn theo đầu số, siết giới hạn |
+
+### 10.5 Danh sách kiểm tra bảo mật
+
+- Argon2id, kiểm tra mật khẩu bị lộ, rehash khi nâng tham số.
+- Phản hồi đăng nhập không phân biệt "sai tên" và "sai mật khẩu". So sánh thời gian đều nhau khi tài khoản không tồn tại.
+- Khoá lũy tiến, captcha theo tín hiệu, rate limit theo IP, tài khoản, thiết bị, SĐT.
+- OTP: lưu băm, tối đa 5 lần thử, hết hạn 5 phút, cooldown gửi lại.
+- Refresh: xoay vòng, phát hiện dùng lại, single-flight phía client.
+- CORS, CSRF (cookie `SameSite=Strict` cộng header kiểm tra cho web), `state` và PKCE cho mọi OIDC.
+- Khoá ký ở Vault, xoay theo bảng §5.4, JWKS không lộ khoá riêng.
+- Passkey và device key: kiểm tra `sign_count` tăng, thu hồi khi mất máy.
+- API `/internal/v1/users/{id}/contacts`: chỉ passenger gọi được, mTLS theo danh tính service, giới hạn tốc độ, audit mỗi lần gọi, cảnh báo khi tăng đột biến (nguy cơ rút PII hàng loạt).
+- Giai đoạn ví: PIN băm Argon2id trên HMAC có pepper ở Vault, khoá sau 5 lần sai; assertion giao dịch dùng một lần (`jti`), gắn `txn_hash`, hết hạn 120 giây; app hiển thị đúng nội dung được ký; gắn thiết bị mới chỉ cho phép sau khi xác thực mạnh và phát sự kiện để ví hạ hạn mức.
+- Pentest trước go-live, test tải (k6 hoặc Gatling) với login burst gấp 3–5 lần ước lượng đỉnh.
+
+---
+
+## 11. Kế hoạch phát hành và câu hỏi mở
+
+### 11.1 Phân kỳ
+
+| Giai đoạn | Nội dung |
+|---|---|
+| Phase 1 (MVP, theo SRS F-002) | Mật khẩu, OTP SMS (email tuỳ chọn), Google, Apple; SSO nhân viên qua authentik; RBAC + ABAC; refresh xoay vòng; denylist; webview đối tác (`booking:self`); sự kiện sang audit |
+| Phase 2 | Passkey và device key (FaceID, vân tay), Facebook, VNeID, TOTP, mã khôi phục; step-up MFA đầy đủ cho nhân viên; Zalo ZNS làm kênh OTP thứ hai |
+| Phase 3 | Chống gian lận nâng cao (tín hiệu thiết bị, địa lý), internal JWT cho route tiền (D-2) |
+| Phase 4 (ví, nếu được duyệt) | Bật `pin`, `stepUp`, `deviceBinding` trong policy; migration `identity-schema-wallet-ready.sql`; xác nhận giao dịch gắn nội dung (mục 7.6) |
+
+**Làm ngay trong MVP vì rẻ và tránh phải sửa sau** (không phải xây ví):
+1. Token đã có `acr` và `auth_time` (mục 5.1).
+2. Policy đã có khối `pin`, `stepUp`, `deviceBinding` ở trạng thái tắt (mục 6).
+3. Khoá gắn thiết bị dùng một bảng `credential_key` cho cả đăng nhập và ký giao dịch.
+4. Đặt trước mã lỗi `IDN-4014`, `IDN-4033`, `IDN-4101`, `IDN-4232` và tên sự kiện `identity.device.*`, `identity.credential.*`, `identity.stepup.*`.
+5. Identity đã tách khỏi hồ sơ cá nhân, nên về sau KYC và hạn mức ví không buộc phải sửa Identity.
+
+### 11.2 Câu hỏi mở và đề xuất
+
+D-1 (nâng cấp iam-service cũ hay xây mới) đã đóng: xây mới.
+
+| # | Câu hỏi | Đề xuất | Ảnh hưởng |
+|---|---|---|---|
+| D-2 | Giữ tin cậy header + mTLS hay thêm internal JWT? | MVP giữ header + mTLS. **Bắt buộc internal JWT 60 giây cho route tiền trước khi bật ví**: pod bị chiếm giả `X-User-Id` sẽ chuyển được tiền | Mức chống giả mạo |
+| D-3 | Nhà cung cấp SMS, có dùng Zalo ZNS không? | MVP một nhà cung cấp SMS qua notification-service, có lớp trừu tượng nhà cung cấp và chống SMS pumping. ZNS thêm ở Phase 2 (SRS đã nhắc OTP qua SMS hoặc Zalo). Cần báo giá | Chi phí vận hành |
+| D-4 | Người đăng quảng cáo (`ADVERTISER`) thuộc realm nào? | Realm thứ ba `ticket-advertiser`: doanh nghiệp, nhiều người dùng, onboarding duyệt tay, không dùng OTP SĐT cá nhân. Chi phí nhỏ: thêm `ADVERTISER` vào CHECK `realm_type` và một dòng `tenant`. Mô hình tổ chức nhiều người dùng làm khi ads-service tới lượt | Mô hình tenant |
+| D-5 | Redis Identity tách riêng hay dùng chung? | Tách riêng, cỡ nhỏ (Sentinel, khoảng 3 GB ở 1 triệu DAU) để mở bán ở lõi không làm chậm đăng nhập | Chi phí hạ tầng (OQ-01) |
+| D-6 | Vault sẵn sàng trước Sprint 3? (Q-11) | Xác nhận sớm. Nếu chưa, dùng KMS của hạ tầng với envelope encryption làm tạm. Không đặt khoá riêng trong DB trong mọi trường hợp | Chặn xoay khoá và mã hoá PII |
+| D-7 | Tên vai trò quầy: `COUNTER_STAFF` hay `COUNTER_AGENT` | Theo SRS (04) vì là tài liệu yêu cầu gốc. Chủ tài liệu xác nhận. `role_code` cấu hình được nên đổi tên không cần migration | Seed vai trò |
+| D-8 | MFA bắt buộc cho khách? | Đăng nhập theo rủi ro. Mọi thao tác liên quan nguồn tiền hoặc ví luôn qua xác nhận giao dịch (step-up). Tài khoản chỉ mua vé không bị ép MFA mỗi lần đăng nhập | UX và chi phí SMS |
+| D-9 | Mô hình pháp lý của ví: tự xin giấy phép, hợp tác đơn vị đã có phép, hay chỉ điểm hoặc credit nội bộ không rút được? | Hỏi pháp chế trước khi xây bất kỳ số dư nào. Xem `wallet-payment-readiness.md` mục 2 | Quyết định ví đi hướng nào |
+| D-10 | PIN có bắt buộc song song với sinh trắc? | PIN là phương án dự phòng khi máy không có sinh trắc. Tier cao yêu cầu khoá gắn thiết bị có xác minh sinh trắc | Trải nghiệm, bảo mật |
+| D-11 | Hồ sơ KYC giữ theo luật phòng chống rửa tiền ở đâu? | Module `kyc` riêng trong passenger, schema tách, thiết kế sẵn để tách thành service | Thời hạn giữ dữ liệu |
+| D-12 | OTP sai 3 hay 5 lần? (SRS mâu thuẫn, mục 1 dòng 10) | 3 lần theo BR-100 | Sửa SRS |

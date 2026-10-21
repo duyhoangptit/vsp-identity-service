@@ -1,0 +1,29 @@
+# Chỉ dành cho máy dev. Khoá PII lấy từ .env (IDENTITY_PII_ENC_KEY, IDENTITY_PII_INDEX_KEY), nạp trước khi chạy.
+spring:
+  datasource:
+    password: identity
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+identity:
+  passenger:
+    # Danh mục tạm cho máy dev khi chưa có passenger. Mã và phiên bản là GIÁ TRỊ GIẢ ĐỊNH, thay bằng danh mục thật
+    # (identity.passenger.base-url) ở môi trường khác.
+    consents:
+      - { code: TERMS_OF_SERVICE, required: true, policy-version: v1 }
+      - { code: PRIVACY_POLICY, required: true, policy-version: v1 }
+      - { code: MARKETING, required: false, policy-version: v1 }
+    base-url: http://localhost:8080/v1/passenger
+  sms:
+    provider: log
+  sso:
+    # Callback phải được khai trong Redirect URIs của provider authentik. Secret: biến IDENTITY_SSO_CLIENT_SECRET (.env).
+    redirect-uri: http://localhost:8080/backoffice/v1/auth/sso/callback
+    post-login-redirect: http://localhost:5173/auth/callback
+logging:
+  level:
+    vn.hsr.ticket.identity: DEBUG

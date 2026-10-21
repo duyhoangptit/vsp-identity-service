@@ -1,0 +1,154 @@
+package vn.hsr.ticket.identity.account.domain;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
+
+/**
+ * Aggregate tài khoản đăng nhập. Chỉ chứa trạng thái và định danh, không chứa hồ sơ cá nhân
+ * (họ tên, ngày sinh, CCCD, consent, KYC thuộc passenger, xem CLAUDE.md mục 2).
+ */
+public final class UserAccount {
+
+    /** Chỉ ghi last_login_at khi cũ hơn mức này, tránh khuếch đại ghi (schema comment). */
+    static final Duration LAST_LOGIN_RESOLUTION = Duration.ofHours(1);
+
+    private final UUID id;
+    private final int tenantId;
+    private AccountStatus status;
+    private String disabledReason;
+    private Instant lastLoginAt;
+    private final Instant createdAt;
+    private Instant deletedAt;
+    private final long version;
+    private final List<UserIdentifier> identifiers;
+
+    private UserAccount(UUID id, int tenantId, AccountStatus status, String disabledReason, Instant lastLoginAt,
+                        Instant createdAt, Instant deletedAt, long version, List<UserIdentifier> identifiers) {
+        this.id = Objects.requireNonNull(id);
+        this.tenantId = tenantId;
+        this.status = Objects.requireNonNull(status);
+        this.disabledReason = disabledReason;
+        this.lastLoginAt = lastLoginAt;
+        this.createdAt = Objects.requireNonNull(createdAt);
+        this.deletedAt = deletedAt;
+        this.version = version;
+        this.identifiers = new ArrayList<>(identifiers);
+    }
+
+    /** Đăng ký khách bằng SĐT đã xác thực OTP: tài khoản ACTIVE ngay. */
+    public static UserAccount registerWithVerifiedPhone(UUID id, int tenantId, UserIdentifier phone, Instant now) {
+        if (phone.type() != IdentifierType.PHONE || phone.verifiedAt() == null) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED, "Cần SĐT đã xác thực");
+        }
+        return new UserAccount(id, tenantId, AccountStatus.ACTIVE, null, null, now, null, 0, List.of(phone));
+    }
+
+    /** Nhân viên tạo lần đầu qua SSO (JIT): ACTIVE ngay, không có định danh SĐT/email (nguồn là IdP). */
+    public static UserAccount registerFederated(UUID id, int tenantId, Instant now) {
+        return new UserAccount(id, tenantId, AccountStatus.ACTIVE, null, null, now, null, 0, List.of());
+    }
+
+    public static UserAccount reconstitute(UUID id, int tenantId, AccountStatus status, String disabledReason,
+                                           Instant lastLoginAt, Instant createdAt, Instant deletedAt, long version,
+                                           List<UserIdentifier> identifiers) {
+        return new UserAccount(id, tenantId, status, disabledReason, lastLoginAt, createdAt, deletedAt, version,
+                identifiers);
+    }
+
+    public boolean canLogin() {
+        return status == AccountStatus.ACTIVE;
+    }
+
+    /** @return true nếu có thay đổi cần lưu. */
+    public boolean recordLogin(Instant now) {
+        if (lastLoginAt == null || Duration.between(lastLoginAt, now).compareTo(LAST_LOGIN_RESOLUTION) >= 0) {
+            lastLoginAt = now;
+            return true;
+        }
+        return false;
+    }
+
+    public void lock() {
+        ensureNotDeleted();
+        if (status == AccountStatus.ACTIVE) {
+            status = AccountStatus.LOCKED;
+        }
+    }
+
+    public void unlock() {
+        ensureNotDeleted();
+        if (status == AccountStatus.LOCKED) {
+            status = AccountStatus.ACTIVE;
+        }
+    }
+
+    public void disable(String reason) {
+        ensureNotDeleted();
+        status = AccountStatus.DISABLED;
+        disabledReason = reason;
+    }
+
+    public void enable() {
+        ensureNotDeleted();
+        if (status == AccountStatus.DISABLED) {
+            status = AccountStatus.ACTIVE;
+            disabledReason = null;
+        }
+    }
+
+    /** Xoá theo NĐ13: không DELETE dòng, ẩn danh định danh và đặt DELETED. */
+    public void anonymize(Instant now) {
+        identifiers.forEach(identifier -> identifier.anonymize(now));
+        status = AccountStatus.DELETED;
+        deletedAt = now;
+    }
+
+    private void ensureNotDeleted() {
+        if (status == AccountStatus.DELETED) {
+            throw new DomainException(IdentityError.NOT_FOUND);
+        }
+    }
+
+    public UUID id() {
+        return id;
+    }
+
+    public int tenantId() {
+        return tenantId;
+    }
+
+    public AccountStatus status() {
+        return status;
+    }
+
+    public String disabledReason() {
+        return disabledReason;
+    }
+
+    public Instant lastLoginAt() {
+        return lastLoginAt;
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    public Instant deletedAt() {
+        return deletedAt;
+    }
+
+    public long version() {
+        return version;
+    }
+
+    public List<UserIdentifier> identifiers() {
+        return Collections.unmodifiableList(identifiers);
+    }
+}

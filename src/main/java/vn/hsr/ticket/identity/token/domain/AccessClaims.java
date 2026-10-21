@@ -1,0 +1,17 @@
+package vn.hsr.ticket.identity.token.domain;
+
+import java.time.Instant;
+import vn.hsr.ticket.identity.token.api.VerificationKeysApi;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Claims của access token (ES256, CLAUDE.md mục 5.1). Không chứa PII. Tenant nằm trong {@code issuer}.
+ * {@code acr} là chuỗi "1"|"2"|"3"; {@code acr}/{@code authTime} phục vụ step-up giai đoạn ví.
+ */
+public record AccessClaims(String issuer, UUID subject, UUID sessionId, String channel,
+                           String acr, List<String> amr, Instant authTime, Instant issuedAt, Instant expiresAt,
+                           String jwtId) {
+
+    public static final String AUDIENCE = VerificationKeysApi.AUDIENCE;
+}

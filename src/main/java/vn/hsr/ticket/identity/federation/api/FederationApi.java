@@ -1,0 +1,17 @@
+package vn.hsr.ticket.identity.federation.api;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/** Liên kết tài khoản với IdP ngoài và cấu hình IdP theo realm. */
+public interface FederationApi {
+
+    Optional<IdpConfigView> idpConfig(String tenantCode, String providerCode);
+
+    Optional<UUID> findUser(String tenantCode, String providerCode, String issuer, String subject);
+
+    /** Liên kết {@code subject} của IdP với tài khoản. Gọi trong transaction của use case. */
+    void link(String tenantCode, UUID userId, String providerCode, String issuer, String subject);
+
+    void recordLogin(String tenantCode, String providerCode, String issuer, String subject);
+}

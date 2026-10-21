@@ -1,0 +1,559 @@
+package vn.hsr.ticket.identity.support;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import vn.hsr.ticket.identity.account.domain.IdentifierType;
+import vn.hsr.ticket.identity.account.domain.UserAccount;
+import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
+import vn.hsr.ticket.identity.auth.domain.KnownDevicePort;
+import vn.hsr.ticket.identity.auth.domain.MfaChallengeStorePort;
+import vn.hsr.ticket.identity.auth.domain.PendingMfa;
+import vn.hsr.ticket.identity.credential.domain.CredentialRepository;
+import vn.hsr.ticket.identity.credential.domain.LoginThrottlePort;
+import vn.hsr.ticket.identity.credential.domain.PasswordCredential;
+import vn.hsr.ticket.identity.credential.domain.PasswordHasherPort;
+import vn.hsr.ticket.identity.mfa.api.OtpPurpose;
+import vn.hsr.ticket.identity.mfa.domain.OtpRecord;
+import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
+import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
+import vn.hsr.ticket.identity.policy.domain.RealmType;
+import vn.hsr.ticket.identity.policy.domain.Tenant;
+import vn.hsr.ticket.identity.policy.domain.TenantRepository;
+import vn.hsr.ticket.identity.session.domain.AuthSession;
+import vn.hsr.ticket.identity.account.domain.ConsentCatalogPort;
+import vn.hsr.ticket.identity.account.domain.ConsentPurpose;
+import vn.hsr.ticket.identity.auth.domain.RegistrationTicketPort;
+import vn.hsr.ticket.identity.session.domain.SessionDenylistPort;
+import vn.hsr.ticket.identity.session.domain.SessionRepository;
+import vn.hsr.ticket.identity.shared.port.OutboxPort;
+import vn.hsr.ticket.identity.shared.port.PiiCipherPort;
+import vn.hsr.ticket.identity.shared.port.RateLimiterPort;
+import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
+import vn.hsr.ticket.identity.token.domain.AccessClaims;
+import vn.hsr.ticket.identity.token.domain.AccessTokenIssuerPort;
+import vn.hsr.ticket.identity.token.domain.RefreshData;
+import vn.hsr.ticket.identity.token.domain.RefreshRotation;
+import vn.hsr.ticket.identity.token.domain.RefreshTokenStorePort;
+
+/** Bản giả trong bộ nhớ của các port, dùng chung cho unit test và test luồng. Không dùng ngoài test. */
+public final class Fakes {
+
+    private Fakes() {
+    }
+
+    public static final class MutableClock extends Clock {
+        private Instant now = Instant.parse("2026-10-19T00:00:00Z");
+
+        public void advance(Duration d) {
+            now = now.plus(d);
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    public static final class HmacCipher implements PiiCipherPort {
+        @Override
+        public byte[] blindIndex(String context, String value) {
+            try {
+                Mac mac = Mac.getInstance("HmacSHA256");
+                mac.init(new SecretKeySpec("test-key".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+                return mac.doFinal((context + "|" + value).getBytes(StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public EncryptedValue encrypt(String plaintext) {
+            return new EncryptedValue(plaintext.getBytes(StandardCharsets.UTF_8), 1);
+        }
+
+        @Override
+        public String decrypt(byte[] ciphertext, int keyVersion) {
+            return new String(ciphertext, StandardCharsets.UTF_8);
+        }
+    }
+
+    /** Danh mục consent cố định: hai mục bắt buộc và một mục tuỳ chọn, tất cả phiên bản "v1". */
+    public static final class StaticConsentCatalog implements ConsentCatalogPort {
+        public RuntimeException failure;
+
+        @Override
+        public List<ConsentPurpose> activePurposes() {
+            if (failure != null) {
+                throw failure;
+            }
+            return List.of(new ConsentPurpose("TERMS_OF_SERVICE", true, "v1"),
+                    new ConsentPurpose("PRIVACY_POLICY", true, "v1"), new ConsentPurpose("MARKETING", false, "v1"));
+        }
+    }
+
+    public static final class MemoryTicketStore implements RegistrationTicketPort {
+        private final Map<String, String> tickets = new HashMap<>();
+
+        @Override
+        public void store(String ticket, String identifierKey, Duration ttl) {
+            tickets.put(ticket, identifierKey);
+        }
+
+        @Override
+        public boolean consume(String ticket, String identifierKey) {
+            return identifierKey.equals(tickets.get(ticket)) && tickets.remove(ticket) != null;
+        }
+    }
+
+    /** Tài nguyên giả có thể hoàn tác: {@link #snapshot()} trả hành động khôi phục về trạng thái lúc chụp. */
+    public interface Rollbackable {
+        Runnable snapshot();
+    }
+
+    public static final class DirectUnitOfWork implements UnitOfWorkPort {
+        /** Số transaction ngoài cùng đã mở (lồng nhau không tính, giống REQUIRED của Spring). */
+        public int outermostRuns;
+        private int depth;
+        private final List<Rollbackable> resources = new ArrayList<>();
+
+        /** Đăng ký tài nguyên được hoàn tác khi transaction ngoài cùng ném lỗi (giống rollback của Spring). */
+        public void register(Rollbackable... items) {
+            resources.addAll(List.of(items));
+        }
+
+        @Override
+        public <T> T execute(Supplier<T> work) {
+            List<Runnable> restores = List.of();
+            if (depth == 0) {
+                outermostRuns++;
+                restores = resources.stream().map(Rollbackable::snapshot).toList();
+            }
+            depth++;
+            try {
+                return work.get();
+            } catch (RuntimeException e) {
+                if (depth == 1) {
+                    restores.forEach(Runnable::run);
+                }
+                throw e;
+            } finally {
+                depth--;
+            }
+        }
+    }
+
+    public static final class CapturingOutbox implements OutboxPort, Rollbackable {
+        public final List<OutboxMessage> messages = new ArrayList<>();
+        private String failOnTopic;
+
+        /** Mô phỏng lỗi ghi outbox ở một topic. */
+        public void failOn(String topic) {
+            this.failOnTopic = topic;
+        }
+
+        @Override
+        public void append(OutboxMessage message) {
+            if (message.topic().equals(failOnTopic)) {
+                throw new IllegalStateException("outbox lỗi (giả lập)");
+            }
+            messages.add(message);
+        }
+
+        @Override
+        public Runnable snapshot() {
+            List<OutboxMessage> copy = new ArrayList<>(messages);
+            return () -> {
+                messages.clear();
+                messages.addAll(copy);
+            };
+        }
+
+        public long count(String topic) {
+            return messages.stream().filter(m -> m.topic().equals(topic)).count();
+        }
+    }
+
+    public static final class CountingRateLimiter implements RateLimiterPort {
+        private final Map<String, Integer> counts = new HashMap<>();
+
+        @Override
+        public boolean tryAcquire(String key, int limit, Duration window) {
+            return counts.merge(key, 1, Integer::sum) <= limit;
+        }
+    }
+
+    public static final class CapturingSender implements OtpSenderPort {
+        public int sent;
+        public String lastCode;
+        public String lastPhone;
+
+        @Override
+        public void send(String phoneE164, String code, OtpPurpose purpose) {
+            sent++;
+            lastPhone = phoneE164;
+            lastCode = code;
+        }
+    }
+
+    public static final class MemoryOtpStore implements OtpStorePort {
+        private final Map<String, OtpRecord> records = new HashMap<>();
+        private final Map<String, Integer> failures = new HashMap<>();
+        private final Map<String, Duration> locks = new HashMap<>();
+
+        private static String k(String key, OtpPurpose p) {
+            return p + ":" + key;
+        }
+
+        @Override
+        public void put(String key, OtpPurpose purpose, OtpRecord record, Duration ttl) {
+            records.put(k(key, purpose), record);
+        }
+
+        @Override
+        public Optional<OtpRecord> get(String key, OtpPurpose purpose) {
+            return Optional.ofNullable(records.get(k(key, purpose)));
+        }
+
+        @Override
+        public void delete(String key, OtpPurpose purpose) {
+            records.remove(k(key, purpose));
+        }
+
+        @Override
+        public boolean consumeIfMatches(String key, OtpPurpose purpose, byte[] codeHash) {
+            OtpRecord record = records.get(k(key, purpose));
+            if (locks.containsKey(k(key, purpose)) || record == null
+                    || !java.security.MessageDigest.isEqual(record.codeHash(), codeHash)) {
+                return false;
+            }
+            records.remove(k(key, purpose));
+            return true;
+        }
+
+        @Override
+        public int incrementFailures(String key, OtpPurpose purpose, Duration ttl) {
+            return failures.merge(k(key, purpose), 1, Integer::sum);
+        }
+
+        @Override
+        public void resetFailures(String key, OtpPurpose purpose) {
+            failures.remove(k(key, purpose));
+        }
+
+        @Override
+        public void lock(String key, OtpPurpose purpose, Duration duration) {
+            locks.put(k(key, purpose), duration);
+        }
+
+        @Override
+        public Optional<Duration> lockRemaining(String key, OtpPurpose purpose) {
+            return Optional.ofNullable(locks.get(k(key, purpose)));
+        }
+    }
+
+    public static final class MemoryAccountRepository implements UserAccountRepository, Rollbackable {
+        private final Map<UUID, UserAccount> byId = new HashMap<>();
+
+        @Override
+        public Runnable snapshot() {
+            Map<UUID, UserAccount> copy = new HashMap<>(byId);
+            return () -> {
+                byId.clear();
+                byId.putAll(copy);
+            };
+        }
+
+        @Override
+        public UserAccount save(UserAccount account) {
+            byId.put(account.id(), account);
+            return account;
+        }
+
+        @Override
+        public Optional<UserAccount> findById(UUID id) {
+            return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public Optional<UserAccount> findByIdentifier(int tenantId, IdentifierType type, byte[] valueHash) {
+            return byId.values().stream()
+                    .filter(a -> a.tenantId() == tenantId)
+                    .filter(a -> a.identifiers().stream().anyMatch(i -> i.type() == type
+                            && java.util.Arrays.equals(i.valueHash(), valueHash)))
+                    .findFirst();
+        }
+    }
+
+    public static final class MemoryTenantRepository implements TenantRepository {
+        private final Tenant customer = new Tenant(1, "CUSTOMER", RealmType.CUSTOMER, "https://id.test/customer", true);
+
+        @Override
+        public Optional<Tenant> findByCode(String code) {
+            return customer.code().equals(code) ? Optional.of(customer) : Optional.empty();
+        }
+
+        @Override
+        public Optional<Tenant> findById(int id) {
+            return id == customer.id() ? Optional.of(customer) : Optional.empty();
+        }
+    }
+
+    public static final class MemorySessionRepository implements SessionRepository, Rollbackable {
+        private final Map<UUID, AuthSession> byId = new HashMap<>();
+
+        public int size() {
+            return byId.size();
+        }
+
+        @Override
+        public Runnable snapshot() {
+            Map<UUID, AuthSession> copy = new HashMap<>(byId);
+            return () -> {
+                byId.clear();
+                byId.putAll(copy);
+            };
+        }
+
+        @Override
+        public AuthSession save(AuthSession session) {
+            byId.put(session.id(), session);
+            return session;
+        }
+
+        @Override
+        public Optional<AuthSession> findById(UUID id) {
+            return Optional.ofNullable(byId.get(id));
+        }
+
+        @Override
+        public List<AuthSession> findActiveByUser(UUID userId) {
+            return byId.values().stream().filter(s -> s.userId().equals(userId) && s.revokedAt() == null).toList();
+        }
+    }
+
+    public static final class MemoryDenylist implements SessionDenylistPort {
+        public final java.util.Set<UUID> denied = new java.util.HashSet<>();
+        public final Map<UUID, java.time.Instant> users = new HashMap<>();
+
+        @Override
+        public void denySession(UUID sessionId, Duration ttl) {
+            denied.add(sessionId);
+        }
+
+        @Override
+        public boolean isSessionDenied(UUID sessionId) {
+            return denied.contains(sessionId);
+        }
+
+        @Override
+        public void denyUser(UUID userId, java.time.Instant notBefore, Duration ttl) {
+            // Redis chỉ lưu epoch giây: fake cũng làm tròn để bắt lỗi cùng giây.
+            users.merge(userId, notBefore.truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
+                    (a, b) -> a.isAfter(b) ? a : b);
+        }
+
+        @Override
+        public Optional<java.time.Instant> userDeniedSince(UUID userId) {
+            return Optional.ofNullable(users.get(userId));
+        }
+    }
+
+    public static final class FakeIssuer implements AccessTokenIssuerPort {
+        public AccessClaims last;
+
+        @Override
+        public String issue(String tenantCode, AccessClaims claims) {
+            last = claims;
+            return "jwt." + claims.jwtId();
+        }
+    }
+
+    /** Mô phỏng ngữ nghĩa của script Lua xoay refresh token. */
+    public static final class MemoryRefreshStore implements RefreshTokenStorePort {
+        private final Clock clock;
+        private final Map<String, RefreshData> active = new HashMap<>();
+        private final Map<String, Object[]> used = new HashMap<>();
+
+        public MemoryRefreshStore(Clock clock) {
+            this.clock = clock;
+        }
+
+        @Override
+        public void create(String tokenHash, RefreshData data, Duration ttl) {
+            active.put(tokenHash, data);
+        }
+
+        @Override
+        public RefreshRotation rotate(String presentedHash, String newHash, Duration ttl, Duration grace) {
+            RefreshData data = active.remove(presentedHash);
+            if (data != null) {
+                used.put(presentedHash, new Object[] {data, clock.instant()});
+                active.put(newHash, data);
+                return new RefreshRotation(RefreshRotation.Outcome.OK, Optional.of(data));
+            }
+            Object[] old = used.get(presentedHash);
+            if (old == null) {
+                return new RefreshRotation(RefreshRotation.Outcome.UNKNOWN, Optional.empty());
+            }
+            RefreshData oldData = (RefreshData) old[0];
+            boolean inGrace = Duration.between((Instant) old[1], clock.instant()).compareTo(grace) <= 0;
+            if (inGrace) {
+                active.put(newHash, oldData);
+                return new RefreshRotation(RefreshRotation.Outcome.GRACE, Optional.of(oldData));
+            }
+            return new RefreshRotation(RefreshRotation.Outcome.REUSED, Optional.of(oldData));
+        }
+
+        @Override
+        public Optional<RefreshData> find(String tokenHash) {
+            return Optional.ofNullable(active.get(tokenHash));
+        }
+
+        @Override
+        public void delete(String tokenHash) {
+            active.remove(tokenHash);
+        }
+    }
+
+    public static final class MemoryCredentialRepository implements CredentialRepository, Rollbackable {
+        private final Map<UUID, PasswordCredential> byUser = new HashMap<>();
+
+        @Override
+        public Optional<PasswordCredential> findPassword(UUID userId) {
+            return Optional.ofNullable(byUser.get(userId));
+        }
+
+        @Override
+        public void savePassword(PasswordCredential credential) {
+            byUser.put(credential.userId(), credential);
+        }
+
+        @Override
+        public Runnable snapshot() {
+            Map<UUID, PasswordCredential> copy = new HashMap<>(byUser);
+            return () -> {
+                byUser.clear();
+                byUser.putAll(copy);
+            };
+        }
+    }
+
+    /** Băm giả, không tốn CPU: "h{version}:" + mật khẩu. */
+    public static final class FakeHasher implements PasswordHasherPort {
+        public int version = 1;
+        public int hashCalls;
+
+        @Override
+        public int currentParamsVersion() {
+            return version;
+        }
+
+        @Override
+        public String hash(String rawPassword) {
+            hashCalls++;
+            return "h" + version + ":" + rawPassword;
+        }
+
+        @Override
+        public boolean matches(String rawPassword, String encoded) {
+            return encoded.substring(encoded.indexOf(':') + 1).equals(rawPassword);
+        }
+    }
+
+    public static final class MemoryThrottle implements LoginThrottlePort {
+        private final Map<UUID, Integer> failures = new HashMap<>();
+        private final Map<UUID, Duration> locks = new HashMap<>();
+
+        @Override
+        public Optional<Duration> lockRemaining(UUID userId) {
+            return Optional.ofNullable(locks.get(userId));
+        }
+
+        @Override
+        public int recordFailure(UUID userId, Duration window) {
+            return failures.merge(userId, 1, Integer::sum);
+        }
+
+        @Override
+        public void lock(UUID userId, Duration duration) {
+            locks.put(userId, duration);
+        }
+
+        @Override
+        public void reset(UUID userId) {
+            failures.remove(userId);
+        }
+
+        @Override
+        public void unlock(UUID userId) {
+            failures.remove(userId);
+            locks.remove(userId);
+        }
+
+        public boolean isLocked(UUID userId) {
+            return locks.containsKey(userId);
+        }
+    }
+
+    public static final class MemoryMfaChallenges implements MfaChallengeStorePort {
+        private final Map<String, PendingMfa> byToken = new HashMap<>();
+
+        @Override
+        public void put(String mfaToken, PendingMfa pending, Duration ttl) {
+            byToken.put(mfaToken, pending);
+        }
+
+        @Override
+        public Optional<PendingMfa> get(String mfaToken) {
+            return Optional.ofNullable(byToken.get(mfaToken));
+        }
+
+        @Override
+        public void delete(String mfaToken) {
+            byToken.remove(mfaToken);
+        }
+
+        /** Mô phỏng hết hạn 5 phút. */
+        public void expireAll() {
+            byToken.clear();
+        }
+    }
+
+    public static final class MemoryKnownDevices implements KnownDevicePort {
+        private final java.util.Set<String> known = new java.util.HashSet<>();
+
+        @Override
+        public boolean isKnown(UUID userId, String deviceRef) {
+            return deviceRef != null && known.contains(userId + "|" + deviceRef);
+        }
+
+        @Override
+        public void remember(UUID userId, String deviceRef, Duration ttl) {
+            if (deviceRef != null) {
+                known.add(userId + "|" + deviceRef);
+            }
+        }
+    }
+}
