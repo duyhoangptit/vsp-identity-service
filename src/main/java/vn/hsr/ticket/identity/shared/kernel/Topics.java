@@ -1,7 +1,15 @@
 package vn.hsr.ticket.identity.shared.kernel;
 
-/** Tên topic Kafka theo mẫu {@code <miền>.<thực thể>.<sự kiện>.v<N>} (CLAUDE.md mục 9). */
+import java.util.regex.Pattern;
+
+/**
+ * Tên topic logic theo mẫu {@code <miền>.<thực thể>.<sự kiện>.v<N>} (CLAUDE.md mục 9), là giá trị lưu ở
+ * {@code platform.outbox.topic}. Topic thật trên Kafka có tiền tố môi trường: {@code <env>.<miền>.<thực thể>.<sự kiện>.v<N>},
+ * do relay ghép bằng {@link #qualified} lúc đẩy.
+ */
 public final class Topics {
+
+    private static final Pattern ENV = Pattern.compile("[a-z0-9]+");
 
     public static final String USER_REGISTERED = "identity.user.registered.v1";
     public static final String CONTACTS_ACCESSED = "identity.contacts.accessed.v1";
@@ -13,6 +21,20 @@ public final class Topics {
     public static final String SESSION_REVOKED = "identity.session.revoked.v1";
     public static final String ROLE_ASSIGNED = "identity.role.assigned.v1";
     public static final String ROLE_REVOKED = "identity.role.revoked.v1";
+    /** Lệnh gửi OTP SMS sang hệ thống notification vệ tinh. Topic thật: {@code <env>.notification.otp.sms.v1}. */
+    public static final String NOTIFICATION_OTP_SMS = "notification.otp.sms.v1";
+
+    /** Topic thật trên Kafka: {@code <env>.<topic logic>}. {@code env} chỉ gồm chữ thường và số, ví dụ dev, uat, prod. */
+    public static String qualified(String env, String topic) {
+        return requireEnv(env) + "." + topic;
+    }
+
+    public static String requireEnv(String env) {
+        if (env == null || !ENV.matcher(env).matches()) {
+            throw new IllegalArgumentException("identity.env phải gồm chữ thường và số, ví dụ dev, uat, prod");
+        }
+        return env;
+    }
 
     private Topics() {
     }

@@ -50,6 +50,7 @@ management:
         enabled: true
 
 identity:
+  env: ${IDENTITY_ENV:local}   # tiền tố topic Kafka <env>.<miền>.<thực thể>.<sự kiện>.v<N>; chữ thường và số
   customer-tenant: ticket-customer
   web:
     trusted-proxy-count: 1   # số proxy tin cậy phía trước service (gateway) khi đọc X-Forwarded-For
@@ -60,7 +61,13 @@ identity:
     blind-index-key-base64: ${IDENTITY_PII_INDEX_KEY:}
   jwt:
     key-id: ${IDENTITY_JWT_KID:local-1}
+  passenger:
+    # TODO(consent-catalog): tạm tắt đối chiếu consent với danh mục passenger (chỉ kiểm định dạng) cho tới khi
+    # passenger cài GET /internal/v1/consent-purposes. Bật lại (true) trước khi lên môi trường thật.
+    consent-check: ${IDENTITY_CONSENT_CHECK:false}
   sms:
-    provider: ${IDENTITY_SMS_PROVIDER:log}
+    provider: ${IDENTITY_SMS_PROVIDER:log}   # log | kafka (gửi lệnh sang hệ thống notification)
+  notification:
+    source-service: identity_service         # TODO(notification-contract): chờ giá trị hệ thống vệ tinh chấp nhận
   outbox:
     poll-ms: 500

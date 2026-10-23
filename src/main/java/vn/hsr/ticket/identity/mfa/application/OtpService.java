@@ -56,8 +56,15 @@ public class OtpService implements MfaApi {
             throw new DomainException(IdentityError.RATE_LIMITED, null, 3600L);
         }
         String code = generate();
-        sender.send(phone, code, purpose);
+        // Lưu trước khi giao lệnh gửi: mã đã tới tay người dùng thì chắc chắn kiểm tra được. Giao lệnh lỗi thì xoá bản ghi
+        // để người dùng không bị cooldown chặn gửi lại.
         store.put(key, purpose, new OtpRecord(hash(key, purpose, code), now, now.plus(policy.ttl())), policy.ttl());
+        try {
+            sender.send(phone, code, purpose, policy.ttl());
+        } catch (RuntimeException e) {
+            store.delete(key, purpose);
+            throw e;
+        }
         return new OtpIssued(now.plus(policy.ttl()), (int) policy.resendCooldown().toSeconds());
     }
 

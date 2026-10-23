@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import javax.crypto.Mac;
@@ -17,7 +18,7 @@ import javax.crypto.spec.SecretKeySpec;
 import vn.hsr.ticket.identity.account.domain.IdentifierType;
 import vn.hsr.ticket.identity.account.domain.UserAccount;
 import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
-import vn.hsr.ticket.identity.auth.domain.KnownDevicePort;
+import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
 import vn.hsr.ticket.identity.auth.domain.MfaChallengeStorePort;
 import vn.hsr.ticket.identity.auth.domain.PendingMfa;
 import vn.hsr.ticket.identity.credential.domain.CredentialRepository;
@@ -210,7 +211,7 @@ public final class Fakes {
         public String lastPhone;
 
         @Override
-        public void send(String phoneE164, String code, OtpPurpose purpose) {
+        public void send(String phoneE164, String code, OtpPurpose purpose, java.time.Duration ttl) {
             sent++;
             lastPhone = phoneE164;
             lastCode = code;
@@ -541,19 +542,25 @@ public final class Fakes {
         }
     }
 
-    public static final class MemoryKnownDevices implements KnownDevicePort {
-        private final java.util.Set<String> known = new java.util.HashSet<>();
+    public static final class MemoryDeviceTrust implements DeviceTrustPort {
+        private final Map<UUID, Set<String>> tokens = new HashMap<>();
+        private int seq;
 
         @Override
-        public boolean isKnown(UUID userId, String deviceRef) {
-            return deviceRef != null && known.contains(userId + "|" + deviceRef);
+        public String issue(UUID userId, Duration ttl) {
+            String token = "trust-" + (++seq);
+            tokens.computeIfAbsent(userId, k -> new java.util.HashSet<>()).add(token);
+            return token;
         }
 
         @Override
-        public void remember(UUID userId, String deviceRef, Duration ttl) {
-            if (deviceRef != null) {
-                known.add(userId + "|" + deviceRef);
-            }
+        public boolean isTrusted(UUID userId, String token) {
+            return token != null && tokens.getOrDefault(userId, Set.of()).contains(token);
+        }
+
+        @Override
+        public void revokeAll(UUID userId) {
+            tokens.remove(userId);
         }
     }
 }

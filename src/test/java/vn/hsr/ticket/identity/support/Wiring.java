@@ -35,7 +35,7 @@ public final class Wiring {
     public final Fakes.FakeHasher hasher = new Fakes.FakeHasher();
     public final Fakes.MemoryThrottle throttle = new Fakes.MemoryThrottle();
     public final Fakes.MemoryMfaChallenges mfaChallenges = new Fakes.MemoryMfaChallenges();
-    public final Fakes.MemoryKnownDevices devices = new Fakes.MemoryKnownDevices();
+    public final Fakes.MemoryDeviceTrust devices = new Fakes.MemoryDeviceTrust();
     public final CredentialService credentials;
     public final AccountService accounts;
     public final OtpService otp;
@@ -44,12 +44,18 @@ public final class Wiring {
     public final AuthService auth;
 
     public Wiring() {
+        this(true);
+    }
+
+    /** @param consentCatalogCheck {@code false}: như cấu hình tạm tắt đối chiếu consent với danh mục passenger */
+    public Wiring(boolean consentCatalogCheck) {
         uow.register(accountRepository, sessionRepository, credentialRepository, outbox);
         var cipher = new Fakes.HmacCipher();
         var limiter = new Fakes.CountingRateLimiter();
         var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));
         sessions = new SessionService(sessionRepository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL);
-        accounts = new AccountService(accountRepository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock);
+        accounts = new AccountService(accountRepository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock,
+                consentCatalogCheck);
         otp = new OtpService(new Fakes.MemoryOtpStore(), sender, cipher, limiter, OtpPolicy.defaults(), clock);
         tokens = new TokenService(issuer, new Fakes.MemoryRefreshStore(clock), sessions, tenants, outbox, uow, clock);
         credentials = new CredentialService(credentialRepository, hasher, throttle, uow, clock, 2);

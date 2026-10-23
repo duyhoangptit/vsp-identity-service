@@ -21,14 +21,19 @@ class PasswordLoginTest {
 
     private final Wiring w = new Wiring();
 
+    /** Device trust token cấp lúc đăng ký: đăng nhập mật khẩu trên cùng thiết bị không phải MFA. */
+    private String trust;
+
     private UUID register(String password) {
         w.auth.requestLoginOtp(new RequestOtpCommand("CUSTOMER", "0912345678", "1.2.3.4"));
-        return w.auth.register(new RegisterCommand("CUSTOMER", "0912345678", w.sender.lastCode, null, "APP", "dev-1",
-                "1.2.3.4", "req-1", Wiring.requiredConsents(), password)).userId();
+        var result = w.auth.register(new RegisterCommand("CUSTOMER", "0912345678", w.sender.lastCode, null, "APP",
+                "dev-1", "1.2.3.4", "req-1", Wiring.requiredConsents(), password));
+        trust = result.deviceTrustToken();
+        return result.userId();
     }
 
     private PasswordLoginCommand login(String phone, String password) {
-        return new PasswordLoginCommand("CUSTOMER", phone, password, "APP", "dev-1", "1.2.3.4", "req-2");
+        return new PasswordLoginCommand("CUSTOMER", phone, password, "APP", "dev-1", trust, "1.2.3.4", "req-2");
     }
 
     private static IdentityError code(Throwable t) {

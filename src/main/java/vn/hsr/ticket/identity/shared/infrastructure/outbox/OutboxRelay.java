@@ -9,9 +9,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.hsr.ticket.identity.shared.kernel.Topics;
 
 /**
- * Đẩy outbox sang Kafka at-least-once (consumer phải idempotent). Dùng SKIP LOCKED để nhiều instance không giẫm nhau.
+ * Đẩy outbox sang Kafka at-least-once, vào topic {@code <env>.<topic logic>} (consumer phải idempotent). Dùng SKIP LOCKED để nhiều instance không giẫm nhau.
  * TODO(job-service): baseline giao relay cho job-service dùng chung; bản này chạy trong service để chạy độc lập.
  */
 public class OutboxRelay {
@@ -22,11 +23,14 @@ public class OutboxRelay {
     private final JdbcClient jdbc;
     private final KafkaTemplate<String, String> kafka;
     private final TransactionTemplate tx;
+    private final String env;
 
-    public OutboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx) {
+    /** @param env tiền tố môi trường ghép trước topic logic lưu trong outbox ({@link Topics#qualified}) */
+    public OutboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx, String env) {
         this.jdbc = jdbc;
         this.kafka = kafka;
         this.tx = tx;
+        this.env = Topics.requireEnv(env);
     }
 
     @Scheduled(fixedDelayString = "${identity.outbox.poll-ms:500}")
@@ -42,7 +46,7 @@ public class OutboxRelay {
                     """).param("limit", BATCH).query().listOfRows();
             for (Map<String, Object> row : rows) {
                 try {
-                    kafka.send((String) row.get("topic"), (String) row.get("partition_key"),
+                    kafka.send(Topics.qualified(env, (String) row.get("topic")), (String) row.get("partition_key"),
                             (String) row.get("payload")).get(10, TimeUnit.SECONDS);
                     jdbc.sql("UPDATE platform.outbox SET status='PUBLISHED', published_at=now() "
                             + "WHERE id=:id AND created_at=:createdAt")

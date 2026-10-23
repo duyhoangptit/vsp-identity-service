@@ -53,10 +53,16 @@ public class AccountService implements AccountApi {
     private final UnitOfWorkPort unitOfWork;
     private final SessionApi sessions;
     private final Clock clock;
+    private final boolean consentCatalogCheck;
 
+    /**
+     * @param consentCatalogCheck {@code false}: bỏ qua đối chiếu với danh mục passenger (mã lạ, phiên bản, mục bắt
+     *                            buộc), chỉ kiểm định dạng. TODO(consent-catalog): bật lại khi passenger cài
+     *                            {@code GET /internal/v1/consent-purposes} và API danh mục công khai cho client.
+     */
     public AccountService(UserAccountRepository repository, TenantApi tenants, PiiCipherPort cipher,
                           ConsentCatalogPort consentCatalog, OutboxPort outbox, UnitOfWorkPort unitOfWork,
-                          SessionApi sessions, Clock clock) {
+                          SessionApi sessions, Clock clock, boolean consentCatalogCheck) {
         this.repository = repository;
         this.tenants = tenants;
         this.cipher = cipher;
@@ -65,6 +71,7 @@ public class AccountService implements AccountApi {
         this.unitOfWork = unitOfWork;
         this.sessions = sessions;
         this.clock = clock;
+        this.consentCatalogCheck = consentCatalogCheck;
     }
 
     @Override
@@ -80,6 +87,10 @@ public class AccountService implements AccountApi {
                 throw new DomainException(IdentityError.VALIDATION_FAILED);
             }
         }
+        Instant now = clock.instant();
+        if (!consentCatalogCheck) {
+            return items.stream().map(i -> new ConsentAcceptance(i.purposeCode(), i.policyVersion(), now)).toList();
+        }
         Map<String, ConsentPurpose> catalog = new HashMap<>();
         consentCatalog.activePurposes().forEach(p -> catalog.put(p.code(), p));
         for (ConsentAcceptance item : items) {
@@ -94,7 +105,6 @@ public class AccountService implements AccountApi {
         if (catalog.values().stream().anyMatch(p -> p.required() && !seen.contains(p.code()))) {
             throw new DomainException(IdentityError.CONSENT_REQUIRED);
         }
-        Instant now = clock.instant();
         return items.stream().map(i -> new ConsentAcceptance(i.purposeCode(), i.policyVersion(), now)).toList();
     }
 

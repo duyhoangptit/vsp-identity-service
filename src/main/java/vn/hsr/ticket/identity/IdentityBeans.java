@@ -4,6 +4,7 @@ import vn.hsr.ticket.identity.shared.infrastructure.config.IdentityProperties;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,6 +33,7 @@ import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
 import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
 import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
 import vn.hsr.ticket.identity.mfa.infrastructure.client.LoggingOtpSender;
+import vn.hsr.ticket.identity.mfa.infrastructure.client.OutboxOtpSender;
 import vn.hsr.ticket.identity.mfa.infrastructure.redis.RedisOtpStore;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
@@ -58,9 +60,9 @@ import vn.hsr.ticket.identity.staffbroker.infrastructure.oidc.NimbusOidcClient;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcGroupRoleMappingRepository;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcStaffProfileRepository;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.redis.RedisSsoStore;
-import vn.hsr.ticket.identity.auth.domain.KnownDevicePort;
+import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
 import vn.hsr.ticket.identity.auth.domain.MfaChallengeStorePort;
-import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisKnownDevices;
+import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisDeviceTrustStore;
 import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisMfaChallengeStore;
 import vn.hsr.ticket.identity.credential.api.CredentialApi;
 import vn.hsr.ticket.identity.credential.application.CredentialService;
@@ -131,8 +133,9 @@ public class IdentityBeans {
     }
 
     @Bean
-    OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx) {
-        return new OutboxRelay(jdbc, kafka, tx);
+    OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx,
+                            IdentityProperties props) {
+        return new OutboxRelay(jdbc, kafka, tx, props.env());
     }
 
     // ---- policy
@@ -155,13 +158,18 @@ public class IdentityBeans {
     @Bean
     AccountService accountApi(UserAccountRepository repository, TenantApi tenants, PiiCipherPort cipher,
                               ConsentCatalogPort consentCatalog, OutboxPort outbox, UnitOfWorkPort uow,
-                              SessionApi sessions, Clock clock) {
-        return new AccountService(repository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock);
+                              SessionApi sessions, IdentityProperties props, Clock clock) {
+        return new AccountService(repository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock,
+                props.passenger() == null || props.passenger().consentCheckEnabled());
     }
 
     @Bean
     ConsentCatalogPort consentCatalog(IdentityProperties props, Clock clock) {
         var passenger = props.passenger();
+        if (passenger != null && !passenger.consentCheckEnabled()) {
+            // TODO(consent-catalog): tạm tắt đối chiếu consent, không cần danh mục.
+            return new StaticConsentCatalog(List.of());
+        }
         if (passenger != null && passenger.baseUrl() != null && !passenger.baseUrl().isBlank()) {
             // TODO(mtls): gắn SSL bundle của service để gọi passenger bằng mTLS (CLAUDE.md mục 8.3).
             var factory = new SimpleClientHttpRequestFactory();
@@ -186,9 +194,14 @@ public class IdentityBeans {
     }
 
     @Bean
-    OtpSenderPort otpSender(IdentityProperties props) {
+    OtpSenderPort otpSender(IdentityProperties props, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
         if (props.sms() == null || "log".equals(props.sms().provider())) {
             return new LoggingOtpSender();
+        }
+        if ("kafka".equals(props.sms().provider())) {
+            var n = props.notification();
+            return new OutboxOtpSender(outbox, uow, clock, props.env(),
+                    n == null || n.sourceService() == null ? "identity_service" : n.sourceService());
         }
         throw new IllegalStateException("Nhà cung cấp SMS chưa được cài đặt: " + props.sms().provider());
     }
@@ -274,7 +287,7 @@ public class IdentityBeans {
     @Bean
     AuthApi authApi(AccountService accounts, MfaApi mfa, CredentialApi credentials, SessionApi sessions, TokenApi tokens, TenantApi tenants,
                     RateLimiterPort limiter, RegistrationTicketPort tickets, MfaChallengeStorePort mfaChallenges,
-                    KnownDevicePort devices, OutboxPort outbox, UnitOfWorkPort uow,
+                    DeviceTrustPort devices, OutboxPort outbox, UnitOfWorkPort uow,
                     Clock clock) {
         return new AuthService(accounts, mfa, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
     }
@@ -285,8 +298,8 @@ public class IdentityBeans {
     }
 
     @Bean
-    KnownDevicePort knownDevices(StringRedisTemplate redis) {
-        return new RedisKnownDevices(redis);
+    DeviceTrustPort deviceTrust(StringRedisTemplate redis, Clock clock) {
+        return new RedisDeviceTrustStore(redis, clock);
     }
 
     @Bean

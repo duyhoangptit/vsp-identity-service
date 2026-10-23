@@ -36,8 +36,10 @@ public final class AuthDtos {
         }
     }
 
+    /** {@code deviceTrustToken}: token nhận ở lần đăng nhập có OTP trước đó trên thiết bị này; thiếu hoặc sai thì cần MFA. */
     public record PasswordLoginBody(@NotBlank String phone, @NotBlank @Size(max = 128) String password,
-                                    @NotBlank String channel, String deviceRef) {
+                                    @NotBlank String channel, String deviceRef,
+                                    @Size(max = 128) String deviceTrustToken) {
 
         @Override
         public String toString() {

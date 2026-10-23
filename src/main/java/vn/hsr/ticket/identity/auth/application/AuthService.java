@@ -20,7 +20,7 @@ import vn.hsr.ticket.identity.auth.api.LoginSucceededPayload;
 import vn.hsr.ticket.identity.auth.api.MfaChallenge;
 import vn.hsr.ticket.identity.auth.api.ResetPasswordCommand;
 import vn.hsr.ticket.identity.auth.api.VerifyMfaCommand;
-import vn.hsr.ticket.identity.auth.domain.KnownDevicePort;
+import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
 import vn.hsr.ticket.identity.auth.domain.MfaChallengeStorePort;
 import vn.hsr.ticket.identity.auth.domain.PendingMfa;
 import vn.hsr.ticket.identity.auth.api.PasswordLoginCommand;
@@ -58,7 +58,7 @@ public class AuthService implements AuthApi {
     static final Duration CUSTOMER_SESSION = Duration.ofDays(30);
     static final Duration REGISTRATION_TICKET_TTL = Duration.ofMinutes(10);
     static final Duration MFA_TTL = Duration.ofMinutes(5);
-    static final Duration KNOWN_DEVICE_TTL = Duration.ofDays(180);
+    static final Duration DEVICE_TRUST_TTL = Duration.ofDays(180);
     static final String ACR_TWO_FACTOR = "2";
 
     private final AccountApi accounts;
@@ -70,7 +70,7 @@ public class AuthService implements AuthApi {
     private final RateLimiterPort rateLimiter;
     private final RegistrationTicketPort tickets;
     private final MfaChallengeStorePort mfaChallenges;
-    private final KnownDevicePort devices;
+    private final DeviceTrustPort devices;
     private final OutboxPort outbox;
     private final UnitOfWorkPort unitOfWork;
     private final Clock clock;
@@ -78,7 +78,7 @@ public class AuthService implements AuthApi {
 
     public AuthService(AccountApi accounts, MfaApi mfa, CredentialApi credentials, SessionApi sessions, TokenApi tokens, TenantApi tenants,
                        RateLimiterPort rateLimiter, RegistrationTicketPort tickets, MfaChallengeStorePort mfaChallenges,
-                       KnownDevicePort devices, OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock) {
+                       DeviceTrustPort devices, OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock) {
         this.accounts = accounts;
         this.mfa = mfa;
         this.credentials = credentials;
@@ -135,7 +135,7 @@ public class AuthService implements AuthApi {
                 credentials.store(account.id(), password);
             }
             return startSession(account, tenant, command.channel(), command.deviceRef(), command.requestId(), true,
-                    List.of("otp"), 1, ACR_OTP);
+                    List.of("otp"), 1, ACR_OTP, true);
         });
     }
 
@@ -152,7 +152,7 @@ public class AuthService implements AuthApi {
                 throw new DomainException(IdentityError.ACCOUNT_LOCKED);
             }
             return startSession(account, tenant, command.channel(), command.deviceRef(), command.requestId(), false,
-                    List.of("otp"), 1, ACR_OTP);
+                    List.of("otp"), 1, ACR_OTP, true);
         });
     }
 
@@ -180,12 +180,13 @@ public class AuthService implements AuthApi {
         if (!account.active()) {
             throw new DomainException(IdentityError.ACCOUNT_LOCKED);
         }
-        // Thiết bị lạ (hoặc không khai deviceRef) phải qua yếu tố thứ hai (policy mfa.triggers: NEW_DEVICE).
-        if (!devices.isKnown(account.id(), command.deviceRef())) {
+        // Thiết bị chưa được ghi nhớ (không có hoặc sai device trust token) phải qua yếu tố thứ hai
+        // (policy mfa.triggers: NEW_DEVICE). Không tin deviceRef do client tự khai.
+        if (!devices.isTrusted(account.id(), command.deviceTrustToken())) {
             return new AuthResult(account.id(), false, null, beginMfa(account, tenant, command, key, phone));
         }
         return unitOfWork.execute(() -> startSession(account, tenant, command.channel(), command.deviceRef(),
-                command.requestId(), false, List.of("pwd"), 1, ACR_OTP));
+                command.requestId(), false, List.of("pwd"), 1, ACR_OTP, false));
     }
 
     private MfaChallenge beginMfa(AccountView account, TenantView tenant, PasswordLoginCommand command, String key,
@@ -217,7 +218,7 @@ public class AuthService implements AuthApi {
             throw new DomainException(IdentityError.ACCOUNT_LOCKED);
         }
         return unitOfWork.execute(() -> startSession(account, tenant, pending.channel(), pending.deviceRef(),
-                pending.requestId(), false, List.of("pwd", "otp"), 2, ACR_TWO_FACTOR));
+                pending.requestId(), false, List.of("pwd", "otp"), 2, ACR_TWO_FACTOR, true));
     }
 
     @Override
@@ -261,6 +262,8 @@ public class AuthService implements AuthApi {
             credentials.store(account.id(), hash);
             credentials.unlock(account.id());
             sessions.revokeAll(account.id(), "PASSWORD_CHANGED");
+            // Quên mật khẩu có thể do bị chiếm tài khoản: thiết bị đã ghi nhớ phải qua MFA lại.
+            devices.revokeAll(account.id());
             outbox.append(OutboxPort.OutboxMessage.of("UserAccount", account.id().toString(),
                     Topics.CREDENTIAL_CHANGED, "CredentialChanged",
                     new CredentialChangedPayload(account.id(), "PASSWORD_RESET", clock.instant())));
@@ -309,20 +312,26 @@ public class AuthService implements AuthApi {
                 .with("registrationTicketExpiresIn", REGISTRATION_TICKET_TTL.toSeconds());
     }
 
-    /** Mở phiên, cấp token, ghi lần đăng nhập và sự kiện. Gọi bên trong transaction của use case. */
+    /**
+     * Mở phiên, cấp token, ghi lần đăng nhập và sự kiện. Gọi bên trong transaction của use case.
+     *
+     * @param trustDevice {@code true} khi lần đăng nhập này đã chứng minh giữ SĐT (OTP): cấp device trust token để
+     *                    lần sau đăng nhập mật khẩu trên thiết bị này không phải MFA
+     */
     private AuthResult startSession(AccountView account, TenantView tenant, String channel, String deviceRef,
                                     String requestId, boolean newUser, List<String> amr, int authLevel,
-                                    String acr) {
+                                    String acr, boolean trustDevice) {
         // Token refresh ghi Redis trong transaction; DB rollback thì token mồ côi chỉ dẫn tới SESSION_REVOKED.
         SessionView session = sessions.open(new OpenSessionCommand(account.id(), tenant.id(), channel, deviceRef,
                 amr, authLevel, CUSTOMER_SESSION));
         TokenPair pair = tokens.issue(session, acr);
-        devices.remember(account.id(), deviceRef, KNOWN_DEVICE_TTL);
+        // Ghi Redis trong transaction; DB rollback thì token mồ côi không bao giờ tới tay client.
+        String deviceTrustToken = trustDevice ? devices.issue(account.id(), DEVICE_TRUST_TTL) : null;
         accounts.recordLogin(account.id());
         outbox.append(OutboxPort.OutboxMessage.of("AuthSession", session.id().toString(), Topics.LOGIN_SUCCEEDED,
                 "LoginSucceeded", new LoginSucceededPayload(account.id(), session.id(), tenant.code(), channel,
                         String.join("+", amr), requestId, clock.instant())));
-        return new AuthResult(account.id(), newUser, pair);
+        return new AuthResult(account.id(), newUser, pair, null, deviceTrustToken);
     }
 
     @Override
@@ -339,6 +348,7 @@ public class AuthService implements AuthApi {
     @Override
     public void logoutAll(UUID userId) {
         sessions.revokeAll(userId, "LOGOUT_ALL");
+        devices.revokeAll(userId);
     }
 
     @Override

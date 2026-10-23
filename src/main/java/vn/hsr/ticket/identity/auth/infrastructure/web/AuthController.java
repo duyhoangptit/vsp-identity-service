@@ -66,22 +66,22 @@ public class AuthController {
                                @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
         AuthResult result = auth.loginWithOtp(new OtpLoginCommand(tenantCode, body.phone(), body.otp(),
                 body.channel(), body.deviceRef(), clientIp(request), requestId));
-        return new LoginResponse(result.userId(), result.newUser(), result.tokens());
+        return LoginResponse.of(result);
     }
 
-    /** 200 kèm token, hoặc 202 kèm {@code mfaToken} khi cần yếu tố thứ hai (thiết bị lạ). */
+    /** 200 kèm token, hoặc 202 kèm {@code mfaToken} khi cần yếu tố thứ hai (thiếu hoặc sai device trust token). */
     @PostMapping("/login")
     public ResponseEntity<Object> loginWithPassword(@Valid @RequestBody PasswordLoginBody body,
                                                     HttpServletRequest request,
                                                     @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
         AuthResult result = auth.loginWithPassword(new PasswordLoginCommand(tenantCode, body.phone(), body.password(),
-                body.channel(), body.deviceRef(), clientIp(request), requestId));
+                body.channel(), body.deviceRef(), body.deviceTrustToken(), clientIp(request), requestId));
         if (result.mfaRequired()) {
             var c = result.mfaChallenge();
             return ResponseEntity.status(HttpStatus.ACCEPTED)
                     .body(new MfaRequiredResponse(true, c.mfaToken(), c.methods(), c.expiresAt()));
         }
-        return ResponseEntity.ok(new LoginResponse(result.userId(), result.newUser(), result.tokens()));
+        return ResponseEntity.ok(LoginResponse.of(result));
     }
 
     @PostMapping("/mfa/verify")
@@ -89,7 +89,7 @@ public class AuthController {
                                    @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
         AuthResult result = auth.verifyMfa(new VerifyMfaCommand(body.mfaToken(), body.otp(), clientIp(request),
                 requestId));
-        return new LoginResponse(result.userId(), result.newUser(), result.tokens());
+        return LoginResponse.of(result);
     }
 
     @PostMapping("/password/forgot")
@@ -111,7 +111,7 @@ public class AuthController {
                                   @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
         AuthResult result = auth.register(new RegisterCommand(tenantCode, body.phone(), body.otp(), body.registrationTicket(),
                 body.channel(), body.deviceRef(), clientIp(request), requestId, body.consents(), body.password()));
-        return new LoginResponse(result.userId(), result.newUser(), result.tokens());
+        return LoginResponse.of(result);
     }
 
     @PostMapping("/refresh")
@@ -136,6 +136,11 @@ public class AuthController {
                 trustedProxies);
     }
 
-    public record LoginResponse(UUID userId, boolean newUser, TokenPair tokens) {
+    /** {@code deviceTrustToken} chỉ có khi lần đăng nhập đã qua OTP; client lưu bí mật (Keychain/Keystore). */
+    public record LoginResponse(UUID userId, boolean newUser, TokenPair tokens, String deviceTrustToken) {
+
+        static LoginResponse of(AuthResult result) {
+            return new LoginResponse(result.userId(), result.newUser(), result.tokens(), result.deviceTrustToken());
+        }
     }
 }

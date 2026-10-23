@@ -37,6 +37,26 @@ class RegistrationConsentTest {
     }
 
     @Test
+    void tat_doi_chieu_danh_muc_thi_nhan_consent_bat_ky_nhung_van_kiem_dinh_dang() {
+        var lax = new Wiring(false);
+        lax.auth.requestLoginOtp(new RequestOtpCommand("CUSTOMER", "0912345678", "1.2.3.4"));
+        lax.auth.register(register(lax.sender.lastCode, List.of(new ConsentAcceptance("UNKNOWN_PURPOSE", "v9", null))));
+
+        assertThat(lax.outbox.count(Topics.USER_REGISTERED)).isOne();
+        var payload = (UserRegisteredPayload) lax.outbox.messages.stream()
+                .filter(m -> m.topic().equals(Topics.USER_REGISTERED)).findFirst().orElseThrow().payload();
+        assertThat(payload.consents()).singleElement()
+                .satisfies(c -> assertThat(c.acceptedAt()).isEqualTo(lax.clock.instant()));
+
+        var other = new Wiring(false);
+        other.auth.requestLoginOtp(new RequestOtpCommand("CUSTOMER", "0912345678", "1.2.3.4"));
+        var dup = new ConsentAcceptance("TERMS_OF_SERVICE", "v1", null);
+        assertThatThrownBy(() -> other.auth.register(register(other.sender.lastCode, List.of(dup, dup))))
+                .isInstanceOfSatisfying(DomainException.class,
+                        e -> assertThat(e.error()).isEqualTo(IdentityError.VALIDATION_FAILED));
+    }
+
+    @Test
     void thieu_consent_bat_buoc_bi_tu_choi() {
         assertRejected(List.of(new ConsentAcceptance("TERMS_OF_SERVICE", "v1", null)),
                 IdentityError.CONSENT_REQUIRED);
