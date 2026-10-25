@@ -70,6 +70,13 @@ public class CredentialService implements CredentialApi {
     }
 
     @Override
+    public void deleteAll(UUID userId) {
+        // TODO(pin): xoá credential_pin khi có giai đoạn ví.
+        repository.deletePassword(userId);
+        throttle.unlock(userId);
+    }
+
+    @Override
     public void unlock(UUID userId) {
         throttle.unlock(userId);
     }

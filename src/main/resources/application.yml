@@ -31,6 +31,15 @@ spring:
       acks: all
       properties:
         enable.idempotence: true
+        max.block.ms: 5000   # mặc định 60s: Kafka mất kết nối thì send() treo cả lô outbox đang giữ khoá
+    consumer:
+      group-id: identity-service
+      auto-offset-reset: earliest   # consumer mới không bỏ lỡ yêu cầu xoá dữ liệu đã phát trước đó
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
 
 # OpenAPI mặc định TẮT (service lộ ra internet). Bật ở profile local hoặc nội bộ.
 springdoc:

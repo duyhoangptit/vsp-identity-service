@@ -190,7 +190,23 @@
       <!-- *Test chạy ở surefire (nhanh, không cần Docker). *IntegrationTest chạy ở failsafe (cần Docker) -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- `mvn test` không cần Docker: *IntegrationTest để cho failsafe. -->
+          <excludes>
+            <exclude>**/*IntegrationTest.java</exclude>
+          </excludes>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
+        <configuration>
+          <!-- Test cần Docker (Testcontainers) chỉ chạy ở `mvn verify`. -->
+          <includes>
+            <include>**/*IntegrationTest.java</include>
+          </includes>
+        </configuration>
         <executions>
           <execution>
             <goals>

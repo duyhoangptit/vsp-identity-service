@@ -37,4 +37,9 @@ public class JdbcCredentialRepository implements CredentialRepository {
                 .param("u", c.userId()).param("hash", c.hash()).param("v", c.paramsVersion())
                 .param("req", c.changeRequired()).param("at", Timestamp.from(c.changedAt())).update();
     }
+
+    @Override
+    public void deletePassword(UUID userId) {
+        jdbc.sql("DELETE FROM identity.credential_password WHERE user_id = :u").param("u", userId).update();
+    }
 }

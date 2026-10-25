@@ -19,6 +19,8 @@ import vn.hsr.ticket.identity.account.domain.IdentifierType;
 import vn.hsr.ticket.identity.account.domain.UserAccount;
 import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
 import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
+import vn.hsr.ticket.identity.federation.api.FederationApi;
+import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.auth.domain.MfaChallengeStorePort;
 import vn.hsr.ticket.identity.auth.domain.PendingMfa;
 import vn.hsr.ticket.identity.credential.domain.CredentialRepository;
@@ -452,6 +454,11 @@ public final class Fakes {
         }
 
         @Override
+        public void deletePassword(UUID userId) {
+            byUser.remove(userId);
+        }
+
+        @Override
         public Runnable snapshot() {
             Map<UUID, PasswordCredential> copy = new HashMap<>(byUser);
             return () -> {
@@ -561,6 +568,45 @@ public final class Fakes {
         @Override
         public void revokeAll(UUID userId) {
             tokens.remove(userId);
+        }
+    }
+
+    /** Liên kết IdP theo người dùng; chỉ đủ cho test xoá dữ liệu. */
+    public static final class MemoryFederation implements FederationApi, Rollbackable {
+        public final Map<UUID, List<String>> linksByUser = new HashMap<>();
+
+        @Override
+        public Optional<IdpConfigView> idpConfig(String tenantCode, String providerCode) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<UUID> findUser(String tenantCode, String providerCode, String issuer, String subject) {
+            return linksByUser.entrySet().stream().filter(e -> e.getValue().contains(issuer + "|" + subject))
+                    .map(Map.Entry::getKey).findFirst();
+        }
+
+        @Override
+        public void link(String tenantCode, UUID userId, String providerCode, String issuer, String subject) {
+            linksByUser.computeIfAbsent(userId, k -> new ArrayList<>()).add(issuer + "|" + subject);
+        }
+
+        @Override
+        public void recordLogin(String tenantCode, String providerCode, String issuer, String subject) {
+        }
+
+        @Override
+        public void unlinkAll(UUID userId) {
+            linksByUser.remove(userId);
+        }
+
+        @Override
+        public Runnable snapshot() {
+            Map<UUID, List<String>> copy = new HashMap<>(linksByUser);
+            return () -> {
+                linksByUser.clear();
+                linksByUser.putAll(copy);
+            };
         }
     }
 }

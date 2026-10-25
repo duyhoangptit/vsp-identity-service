@@ -36,4 +36,9 @@ public class FederationService implements FederationApi {
     public void recordLogin(String tenantCode, String providerCode, String issuer, String subject) {
         repository.touch(tenants.requireByCode(tenantCode).id(), providerCode, issuer, subject);
     }
+
+    @Override
+    public void unlinkAll(UUID userId) {
+        repository.unlinkAll(userId);
+    }
 }

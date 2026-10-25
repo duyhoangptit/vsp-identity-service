@@ -8,4 +8,6 @@ public interface CredentialRepository {
     Optional<PasswordCredential> findPassword(UUID userId);
 
     void savePassword(PasswordCredential credential);
+
+    void deletePassword(UUID userId);
 }

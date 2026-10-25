@@ -18,6 +18,9 @@ public interface CredentialApi {
 
     boolean hasPassword(UUID userId);
 
+    /** Xoá mọi credential của người dùng (xoá dữ liệu theo NĐ13). Idempotent. Gọi trong transaction của use case. */
+    void deleteAll(UUID userId);
+
     /** Gỡ khoá và xoá bộ đếm sai (sau khi đặt lại mật khẩu bằng OTP của chủ tài khoản). */
     void unlock(UUID userId);
 

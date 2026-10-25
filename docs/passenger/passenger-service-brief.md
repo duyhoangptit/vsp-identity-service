@@ -91,7 +91,7 @@ Claim cần dùng: `sub` (= `user_ref`), `sid`, `chn`, `acr`, `auth_time` (xem `
 | Topic | Producer | Identity xử lý | Trạng thái Identity |
 |---|---|---|---|
 | `passenger.registered.v1` | passenger | Không (dành cho các BC khác) | n/a |
-| `passenger.pii.erased.v1` | passenger | `identity-admin` ẩn danh định danh (`value_enc`, `value_hash` về NULL, `status = DELETED`), xoá credential, thu hồi mọi phiên; không `DELETE` dòng `user_account` | **[Identity thiếu]** chưa có consumer |
+| `passenger.pii.erased.v1` | passenger | `identity-admin` ẩn danh định danh (`value_enc`, `value_hash` về NULL, `status = DELETED`), xoá credential, thu hồi mọi phiên; không `DELETE` dòng `user_account` | **Identity đã có consumer** trên topic `<env>.passenger.pii.erased.v1`. Identity chỉ đọc trường `userRef` (uuid = `passenger.user_ref`; null hoặc thiếu khi hành khách không có tài khoản thì bỏ qua). Đề xuất payload: `{"eventId", "passengerId", "userRef", "erasedAt"}`. Message không phải JSON hoặc `userRef` không phải uuid vào `<topic>.dlt`. Gửi lại nhiều lần an toàn (idempotent) |
 
 Chiều xoá luôn bắt đầu từ passenger (nơi nhận yêu cầu theo NĐ13): xuất dữ liệu, xoá, rút đồng ý. Identity không bao giờ khởi xướng.
 

@@ -14,4 +14,7 @@ public interface FederationApi {
     void link(String tenantCode, UUID userId, String providerCode, String issuer, String subject);
 
     void recordLogin(String tenantCode, String providerCode, String issuer, String subject);
+
+    /** Gỡ mọi liên kết IdP của người dùng (xoá dữ liệu theo NĐ13). Idempotent. Gọi trong transaction của use case. */
+    void unlinkAll(UUID userId);
 }

@@ -3,6 +3,7 @@ package vn.hsr.ticket.identity.support;
 import java.time.Duration;
 import java.util.List;
 import vn.hsr.ticket.identity.account.api.ConsentAcceptance;
+import vn.hsr.ticket.identity.account.application.AccountErasureService;
 import vn.hsr.ticket.identity.account.application.AccountService;
 import vn.hsr.ticket.identity.auth.application.AuthService;
 import vn.hsr.ticket.identity.credential.application.CredentialService;
@@ -36,8 +37,10 @@ public final class Wiring {
     public final Fakes.MemoryThrottle throttle = new Fakes.MemoryThrottle();
     public final Fakes.MemoryMfaChallenges mfaChallenges = new Fakes.MemoryMfaChallenges();
     public final Fakes.MemoryDeviceTrust devices = new Fakes.MemoryDeviceTrust();
+    public final Fakes.MemoryFederation federation = new Fakes.MemoryFederation();
     public final CredentialService credentials;
     public final AccountService accounts;
+    public final AccountErasureService erasure;
     public final OtpService otp;
     public final SessionService sessions;
     public final TokenService tokens;
@@ -49,7 +52,7 @@ public final class Wiring {
 
     /** @param consentCatalogCheck {@code false}: như cấu hình tạm tắt đối chiếu consent với danh mục passenger */
     public Wiring(boolean consentCatalogCheck) {
-        uow.register(accountRepository, sessionRepository, credentialRepository, outbox);
+        uow.register(accountRepository, sessionRepository, credentialRepository, outbox, federation);
         var cipher = new Fakes.HmacCipher();
         var limiter = new Fakes.CountingRateLimiter();
         var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));
@@ -59,6 +62,7 @@ public final class Wiring {
         otp = new OtpService(new Fakes.MemoryOtpStore(), sender, cipher, limiter, OtpPolicy.defaults(), clock);
         tokens = new TokenService(issuer, new Fakes.MemoryRefreshStore(clock), sessions, tenants, outbox, uow, clock);
         credentials = new CredentialService(credentialRepository, hasher, throttle, uow, clock, 2);
+        erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, outbox, uow, clock);
         auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
     }
 }

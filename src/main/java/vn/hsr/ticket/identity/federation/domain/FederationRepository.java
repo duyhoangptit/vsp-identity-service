@@ -13,4 +13,6 @@ public interface FederationRepository {
     void link(int tenantId, UUID userId, String providerCode, String issuer, String subject);
 
     void touch(int tenantId, String providerCode, String issuer, String subject);
+
+    void unlinkAll(UUID userId);
 }

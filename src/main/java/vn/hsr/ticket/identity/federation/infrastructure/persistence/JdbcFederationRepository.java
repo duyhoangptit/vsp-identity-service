@@ -63,4 +63,9 @@ public class JdbcFederationRepository implements FederationRepository {
                 WHERE tenant_id = :t AND provider_code = :p AND issuer = :i AND provider_subject = :s
                 """).param("t", tenantId).param("p", providerCode).param("i", issuer).param("s", subject).update();
     }
+
+    @Override
+    public void unlinkAll(UUID userId) {
+        jdbc.sql("DELETE FROM identity.federated_identity WHERE user_id = :u").param("u", userId).update();
+    }
 }

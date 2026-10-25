@@ -2,6 +2,7 @@ package vn.hsr.ticket.identity;
 
 import vn.hsr.ticket.identity.shared.infrastructure.config.IdentityProperties;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -12,10 +13,18 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.apache.kafka.common.TopicPartition;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.ExponentialBackOff;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
+import vn.hsr.ticket.identity.account.api.AccountErasureApi;
+import vn.hsr.ticket.identity.account.application.AccountErasureService;
 import vn.hsr.ticket.identity.account.application.AccountService;
+import vn.hsr.ticket.identity.account.infrastructure.messaging.PiiErasedListener;
 import vn.hsr.ticket.identity.account.domain.ConsentCatalogPort;
 import vn.hsr.ticket.identity.account.domain.ConsentPurpose;
 import vn.hsr.ticket.identity.account.infrastructure.client.CachingConsentCatalog;
@@ -134,8 +143,8 @@ public class IdentityBeans {
 
     @Bean
     OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx,
-                            IdentityProperties props) {
-        return new OutboxRelay(jdbc, kafka, tx, props.env());
+                            IdentityProperties props, MeterRegistry meters) {
+        return new OutboxRelay(jdbc, kafka, tx, props.env(), meters);
     }
 
     // ---- policy
@@ -153,6 +162,35 @@ public class IdentityBeans {
     @Bean
     UserAccountRepository userAccountRepository(JdbcClient jdbc) {
         return new JdbcUserAccountRepository(jdbc);
+    }
+
+    @Bean
+    AccountErasureApi accountErasureApi(UserAccountRepository repository, CredentialApi credentials,
+                                        FederationApi federation, SessionApi sessions, OutboxPort outbox,
+                                        UnitOfWorkPort uow, Clock clock) {
+        return new AccountErasureService(repository, credentials, federation, sessions, outbox, uow, clock);
+    }
+
+    // TODO(deployment-profile): consumer này thuộc identity-admin (mục 3.1).
+    @Bean
+    PiiErasedListener piiErasedListener(AccountErasureApi erasure, JsonMapper json) {
+        return new PiiErasedListener(erasure, json);
+    }
+
+    /**
+     * Mọi consumer: thử lại lỗi tạm thời với thời gian chờ tăng dần (1s, 2s, ... tối đa 30s, tổng 2 phút) rồi đẩy
+     * sang {@code <topic>.dlt}. Message sai định dạng ({@link IllegalArgumentException}) vào DLT ngay.
+     */
+    @Bean
+    CommonErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> kafka) {
+        var recoverer = new DeadLetterPublishingRecoverer(kafka,
+                (record, ex) -> new TopicPartition(record.topic() + ".dlt", -1));
+        var backOff = new ExponentialBackOff(1_000, 2.0);
+        backOff.setMaxInterval(30_000);
+        backOff.setMaxElapsedTime(120_000);
+        var handler = new DefaultErrorHandler(recoverer, backOff);
+        handler.addNotRetryableExceptions(IllegalArgumentException.class);
+        return handler;
     }
 
     @Bean

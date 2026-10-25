@@ -70,6 +70,10 @@ class StaffBrokerServiceTest {
 
             public void recordLogin(String t, String p, String i, String s) {
             }
+
+            public void unlinkAll(UUID u) {
+                links.values().removeIf(u::equals);
+            }
         };
         OidcClientPort oidc = new OidcClientPort() {
             public String authorizationUrl(IdpConfigView idp, String redirectUri, String state, String nonce, String ch) {
