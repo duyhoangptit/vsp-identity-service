@@ -34,6 +34,7 @@ import vn.hsr.ticket.identity.credential.api.PasswordHash;
 import vn.hsr.ticket.identity.mfa.api.MfaApi;
 import vn.hsr.ticket.identity.mfa.api.OtpIssued;
 import vn.hsr.ticket.identity.mfa.api.OtpPurpose;
+import vn.hsr.ticket.identity.mfa.api.OtpRecipient;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.policy.api.TenantView;
 import vn.hsr.ticket.identity.session.api.OpenSessionCommand;
@@ -102,7 +103,7 @@ public class AuthService implements AuthApi {
             throw new DomainException(IdentityError.RATE_LIMITED, null, 3600L);
         }
         String key = accounts.identifierKey(command.tenantCode(), phone);
-        return mfa.requestOtp(key, phone, OtpPurpose.LOGIN);
+        return mfa.requestOtp(key, OtpRecipient.phone(phone), OtpPurpose.LOGIN);
     }
 
     @Override
@@ -194,7 +195,7 @@ public class AuthService implements AuthApi {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        mfa.requestOtp(key, phone, OtpPurpose.STEP_UP);
+        mfa.requestOtp(key, OtpRecipient.phone(phone), OtpPurpose.STEP_UP);
         mfaChallenges.put(token, new PendingMfa(account.id(), tenant.code(), command.channel(), command.deviceRef(),
                 command.requestId(), key), MFA_TTL);
         return new MfaChallenge(token, List.of("SMS"), clock.instant().plus(MFA_TTL));
@@ -237,7 +238,7 @@ public class AuthService implements AuthApi {
             throw new DomainException(IdentityError.RATE_LIMITED, null, 3600L);
         }
         if (accounts.findByPhone(command.tenantCode(), phone).filter(AccountView::active).isPresent()) {
-            return mfa.requestOtp(key, phone, OtpPurpose.RECOVERY);
+            return mfa.requestOtp(key, OtpRecipient.phone(phone), OtpPurpose.RECOVERY);
         }
         return new OtpIssued(clock.instant().plus(Duration.ofMinutes(5)), 60);
     }

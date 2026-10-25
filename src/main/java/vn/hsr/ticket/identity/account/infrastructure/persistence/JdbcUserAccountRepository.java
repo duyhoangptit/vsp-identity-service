@@ -35,7 +35,7 @@ public class JdbcUserAccountRepository implements UserAccountRepository {
         try {
             return doSave(a);
         } catch (DuplicateKeyException e) {
-            // Hai request đăng ký song song cùng SĐT: bản ghi sau đụng chỉ mục duy nhất.
+            // Hai request song song cùng SĐT/email (đăng ký hoặc đổi định danh): bản ghi sau đụng chỉ mục duy nhất.
             if (e.getMessage() != null && e.getMessage().contains("uq_user_identifier_value")) {
                 throw new DomainException(IdentityError.IDENTIFIER_EXISTS);
             }
@@ -103,7 +103,8 @@ public class JdbcUserAccountRepository implements UserAccountRepository {
                                                       enc_key_version, is_primary, verified_at, deleted_at)
                 VALUES (:id, :tenant, :user, :type, :hash, :enc, :keyVersion, :primary, :verifiedAt, :deletedAt)
                 ON CONFLICT (id) DO UPDATE SET value_hash = EXCLUDED.value_hash, value_enc = EXCLUDED.value_enc,
-                    verified_at = EXCLUDED.verified_at, deleted_at = EXCLUDED.deleted_at
+                    enc_key_version = EXCLUDED.enc_key_version, verified_at = EXCLUDED.verified_at,
+                    deleted_at = EXCLUDED.deleted_at
                 """)
                 .param("id", i.id()).param("tenant", a.tenantId()).param("user", a.id())
                 .param("type", i.type().name()).param("hash", i.valueHash()).param("enc", i.valueEnc())

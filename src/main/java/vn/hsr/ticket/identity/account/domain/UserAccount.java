@@ -103,6 +103,30 @@ public final class UserAccount {
         }
     }
 
+    /**
+     * Đặt định danh {@code type} bằng giá trị mới đã xác thực: thay ngay trên định danh đang dùng (giữ id, cờ chính),
+     * hoặc thêm mới nếu chưa có (SĐT là định danh chính, email không).
+     *
+     * @return {@code true} nếu có thay đổi ({@code false} khi giá trị mới trùng giá trị hiện tại)
+     */
+    public boolean changeIdentifier(IdentifierType type, UUID newId, byte[] hash, byte[] enc, int keyVersion,
+                                    Instant now) {
+        ensureNotDeleted();
+        var current = identifiers.stream()
+                .filter(i -> i.type() == type && i.valueHash() != null && i.deletedAt() == null)
+                .min((a, b) -> Boolean.compare(b.isPrimary(), a.isPrimary()));
+        if (current.isPresent()) {
+            if (java.util.Arrays.equals(current.get().valueHash(), hash)) {
+                return false;
+            }
+            current.get().replace(hash, enc, keyVersion, now);
+        } else {
+            identifiers.add(UserIdentifier.verified(newId, type, hash, enc, keyVersion, type == IdentifierType.PHONE,
+                    now));
+        }
+        return true;
+    }
+
     /** Xoá theo NĐ13: không DELETE dòng, ẩn danh định danh và đặt DELETED. */
     public void anonymize(Instant now) {
         identifiers.forEach(identifier -> identifier.anonymize(now));

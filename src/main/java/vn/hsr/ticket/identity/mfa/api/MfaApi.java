@@ -4,12 +4,12 @@ package vn.hsr.ticket.identity.mfa.api;
 public interface MfaApi {
 
     /**
-     * Sinh và gửi OTP.
+     * Sinh và gửi OTP qua kênh mong muốn cấu hình cho loại nơi nhận (SĐT hoặc email).
      *
-     * @param key   khoá ổn định của định danh (không phải SĐT thô)
-     * @param phone SĐT E.164 để gửi
+     * @param key khoá ổn định của định danh (không phải SĐT/email thô)
+     * @param to  nơi nhận
      */
-    OtpIssued requestOtp(String key, String phone, OtpPurpose purpose);
+    OtpIssued requestOtp(String key, OtpRecipient to, OtpPurpose purpose);
 
     /** Xác thực OTP, dùng một lần. Ném OTP_INVALID, OTP_LOCKED. */
     void verifyOtp(String key, OtpPurpose purpose, String code);

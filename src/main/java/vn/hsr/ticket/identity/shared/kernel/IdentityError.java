@@ -15,6 +15,7 @@ public enum IdentityError {
     FORBIDDEN("IDN-4031", 403, "Không đủ quyền thực hiện thao tác này"),
     ROLE_REQUIRES_MFA("IDN-4032", 403, "Vai trò nhạy cảm cần xác thực nhiều lớp"),
     STEP_UP_REQUIRED("IDN-4033", 403, "Cần xác nhận giao dịch"),
+    REAUTH_REQUIRED("IDN-4034", 403, "Cần đăng nhập lại để thực hiện thao tác này"),
     NOT_FOUND("IDN-4041", 404, "Không tìm thấy dữ liệu"),
     ACCOUNT_NOT_REGISTERED("IDN-4042", 404, "Số điện thoại chưa đăng ký tài khoản"),
     IDENTIFIER_EXISTS("IDN-4091", 409, "Định danh đã tồn tại"),

@@ -67,7 +67,8 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
         vn.hsr.ticket.identity.staffbroker.infrastructure.web.StaffSsoController.class,
         vn.hsr.ticket.identity.session.infrastructure.web.InternalSessionsController.class,
         vn.hsr.ticket.identity.rbac.infrastructure.web.InternalAuthzController.class,
-        vn.hsr.ticket.identity.shared.infrastructure.web.InternalTokenIntrospectionController.class})
+        vn.hsr.ticket.identity.shared.infrastructure.web.InternalTokenIntrospectionController.class,
+        vn.hsr.ticket.identity.auth.infrastructure.web.MeIdentifiersController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
@@ -122,6 +123,8 @@ class SecurityChainTest {
     RbacApi rbac;
     @MockitoBean
     vn.hsr.ticket.identity.staffbroker.api.StaffBrokerApi broker;
+    @MockitoBean
+    vn.hsr.ticket.identity.auth.api.IdentifierChangeApi identifierChange;
 
     private final UUID uid = UUID.randomUUID();
     private final UUID sid = UUID.randomUUID();
@@ -594,5 +597,80 @@ class SecurityChainTest {
         mvc.perform(get("/internal/v1/users/" + uid + "/authz-context").with(clientCert("CN=passenger")))
                 .andExpect(status().isForbidden());
         verify(rbac, never()).authzContext(any());
+    }
+
+    // ---- /api/v1/me/identifiers
+
+    private String tokenWithAuthTime(Instant authTime) throws Exception {
+        Instant now = Instant.now();
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(CUSTOMER_ISS).subject(uid.toString())
+                .audience("ticket-platform").jwtID("jti-2").issueTime(Date.from(now.minusSeconds(5)))
+                .expirationTime(Date.from(now.plusSeconds(900))).claim("sid", sid.toString()).claim("chn", "APP")
+                .claim("acr", "1").claim("auth_time", authTime.getEpochSecond()).build();
+        var key = keys.activeKey("ticket-customer");
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID())
+                .type(JOSEObjectType.JWT).build(), claims);
+        jwt.sign(new ECDSASigner(key));
+        return jwt.serialize();
+    }
+
+    @Test
+    void doi_dinh_danh_can_dang_nhap() throws Exception {
+        mvc.perform(post("/api/v1/me/identifiers/otp").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"type\":\"PHONE\",\"value\":\"0987654321\"}")).andExpect(status().isUnauthorized());
+        verify(identifierChange, never()).requestOtp(any(), any(), any(), any());
+    }
+
+    @Test
+    void doi_dinh_danh_truyen_sub_va_auth_time_cua_token() throws Exception {
+        Instant authTime = Instant.ofEpochSecond(Instant.now().getEpochSecond() - 60);
+        when(identifierChange.requestOtp(any(), any(), any(), any())).thenReturn(
+                new vn.hsr.ticket.identity.mfa.api.OtpIssued(Instant.now().plusSeconds(300), 60));
+
+        mvc.perform(post("/api/v1/me/identifiers/otp").header("Authorization", bearer(tokenWithAuthTime(authTime)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"EMAIL\",\"value\":\"khach@example.com\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.resendAfterSeconds").value(60));
+        verify(identifierChange).requestOtp(uid, authTime, vn.hsr.ticket.identity.account.api.ContactType.EMAIL,
+                "khach@example.com");
+
+        mvc.perform(post("/api/v1/me/identifiers").header("Authorization", bearer(tokenWithAuthTime(authTime)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"EMAIL\",\"value\":\"khach@example.com\",\"otp\":\"123456\"}"))
+                .andExpect(status().isNoContent());
+        verify(identifierChange).change(uid, authTime, vn.hsr.ticket.identity.account.api.ContactType.EMAIL,
+                "khach@example.com", "123456");
+    }
+
+    @Test
+    void doi_dinh_danh_khi_dang_nhap_da_lau_tra_403_idn_4034() throws Exception {
+        when(identifierChange.requestOtp(any(), any(), any(), any())).thenThrow(
+                new vn.hsr.ticket.identity.shared.kernel.DomainException(
+                        vn.hsr.ticket.identity.shared.kernel.IdentityError.REAUTH_REQUIRED));
+
+        mvc.perform(post("/api/v1/me/identifiers/otp").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"PHONE\",\"value\":\"0987654321\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
+        // Token không có auth_time: truyền null để use case từ chối.
+        verify(identifierChange).requestOtp(uid, null, vn.hsr.ticket.identity.account.api.ContactType.PHONE,
+                "0987654321");
+    }
+
+    @Test
+    void loai_dinh_danh_la_bi_tu_choi() throws Exception {
+        mvc.perform(post("/api/v1/me/identifiers/otp").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"USERNAME\",\"value\":\"abc\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
+        verify(identifierChange, never()).requestOtp(any(), any(), any(), any());
+    }
+
+    @Test
+    void body_khong_phai_json_hoac_id_sai_kieu_tra_422_khong_phai_500() throws Exception {
+        mvc.perform(post("/api/v1/auth/otp/send").contentType(MediaType.APPLICATION_JSON).content("{khong-phai-json"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
+        mvc.perform(delete("/api/v1/me/sessions/khong-phai-uuid").header("Authorization", bearer(valid())))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
     }
 }

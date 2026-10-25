@@ -99,7 +99,7 @@ Chiều xoá luôn bắt đầu từ passenger (nơi nhận yêu cầu theo NĐ1
 
 | Topic | Khi nào | Việc cần làm |
 |---|---|---|
-| `identity.user.contact_changed.v1` | Khách đổi SĐT/email | Gọi lại API contacts để cập nhật; payload **không** chứa giá trị mới. **[Identity thiếu]** chưa phát sự kiện này |
+| `identity.user.contact_changed.v1` | Khách đổi SĐT/email | Gọi lại API contacts để cập nhật; payload `{userId, identifierType: PHONE|EMAIL, changedAt}`, **không** chứa giá trị mới. **Identity đã phát** (topic `<env>.identity.user.contact_changed.v1`) |
 | `identity.auth.login_succeeded.v1` | Mỗi lần đăng nhập | Tuỳ chọn, thường dành cho audit/risk. Payload có `sessionId`, `userId`, `method`, `channel`, `at` |
 
 ## 8. Khác biệt cần thống nhất khi sinh project

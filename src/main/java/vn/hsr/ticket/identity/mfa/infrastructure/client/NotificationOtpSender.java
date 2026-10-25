@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import vn.hsr.ticket.identity.mfa.api.OtpPurpose;
+import vn.hsr.ticket.identity.mfa.api.OtpRecipient;
 import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
@@ -17,16 +18,21 @@ import vn.hsr.ticket.identity.shared.port.OutboxPort.OutboxMessage;
 import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
 
 /**
- * Gửi OTP bằng cách phát lệnh {@code NOTIFICATION_REQUESTED} lên topic {@code <env>.}{@link Topics#NOTIFICATION_OTP_SMS} qua outbox,
- * hệ thống notification vệ tinh nhận và gửi SMS. Payload mang SĐT và mã OTP nên KHÔNG được log.
- * TODO(notification-encryption): mã hoá SĐT và mã OTP bằng JWE theo docs/proposals/notification-otp-jwe-encryption.md. Tới lúc đó payload đang ở dạng rõ trong platform.outbox và Kafka.
- * TODO(notification-contract): xác nhận template_id, source_service, bắt buộc hay không của title/body/user_id,
- * và định dạng expiry_time (mẫu dùng "1 minute" dù language là vi).
+ * Gửi OTP bằng một lệnh {@code NOTIFICATION_REQUESTED} lên topic duy nhất {@code <env>.}{@link
+ * Topics#NOTIFICATION_OTP_REQUESTED} qua outbox, cho mọi kênh. Kênh mong muốn nằm trong
+ * {@code delivery_profile.channels} (thứ tự ưu tiên); notification định tuyến, chọn mẫu theo kênh và chuyển kênh khi
+ * lỗi. {@code recipient} chỉ chứa đúng nơi nhận được yêu cầu (không kèm PII thừa). Payload mang SĐT/email và mã OTP
+ * nên KHÔNG được log.
+ * TODO(notification-encryption): mã hoá {@code recipient} và {@code parameters} bằng JWE theo
+ * docs/proposals/notification-otp-jwe-encryption.md. Tới lúc đó payload đang ở dạng rõ trong platform.outbox và Kafka.
+ * TODO(notification-contract): xác nhận template_id, source_service, bắt buộc hay không của user_id, và định dạng
+ * expiry_time (mẫu dùng "1 minute" dù language là vi).
  * TODO(notification-trace): trace_id đang sinh mới, cần lấy từ X-Correlation-Id của request.
  */
-public class OutboxOtpSender implements OtpSenderPort {
+public class NotificationOtpSender implements OtpSenderPort {
 
-    static final String TEMPLATE_ID = "tpl_auth_sms_otp_v1";
+    /** Mẫu theo mục đích, không theo kênh: notification tự chọn biến thể SMS/email/Zalo. */
+    static final String TEMPLATE_ID = "tpl_auth_otp_v1";
     static final String EVENT_TYPE = "NOTIFICATION_REQUESTED";
 
     private final OutboxPort outbox;
@@ -35,8 +41,8 @@ public class OutboxOtpSender implements OtpSenderPort {
     private final String env;
     private final String sourceService;
 
-    public OutboxOtpSender(OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock, String env,
-                           String sourceService) {
+    public NotificationOtpSender(OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock, String env,
+                                 String sourceService) {
         this.outbox = outbox;
         this.unitOfWork = unitOfWork;
         this.clock = clock;
@@ -45,28 +51,32 @@ public class OutboxOtpSender implements OtpSenderPort {
     }
 
     @Override
-    public void send(String phoneE164, String code, OtpPurpose purpose, Duration ttl) {
+    public void send(OtpRecipient to, List<String> channels, String code, OtpPurpose purpose, Duration ttl) {
         Instant now = clock.instant();
         String eventId = "evt_" + Ulid.toString(Ulid.next(clock));
-        long minutes = Math.max(1, ttl.toMinutes());
 
         Map<String, Object> deliveryProfile = new LinkedHashMap<>();
-        deliveryProfile.put("channels", List.of("sms"));
+        deliveryProfile.put("channels", List.copyOf(channels));
         deliveryProfile.put("is_otp", true);
         deliveryProfile.put("priority", "HIGH");
         deliveryProfile.put("ttl_seconds", ttl.toSeconds());
         deliveryProfile.put("retry_count", 0);
 
+        Map<String, Object> recipient = new LinkedHashMap<>();
+        if (to.phone() != null) {
+            recipient.put("phone_number", to.phone());
+        } else {
+            recipient.put("email", to.email());
+        }
+
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("otp_code", code);
-        parameters.put("expiry_time", minutes + " phut");
+        parameters.put("purpose", purpose.name());
+        parameters.put("expiry_time", Math.max(1, ttl.toMinutes()) + " phut");
 
         Map<String, Object> content = new LinkedHashMap<>();
         content.put("template_id", TEMPLATE_ID);
         content.put("language", "vi");
-        content.put("title", "Mã xác thực OTP");
-        content.put("body", "Ma OTP cua ban la " + code + ". Hieu luc trong " + minutes
-                + " phut. Khong chia se ma nay cho ai.");
         content.put("parameters", parameters);
 
         Map<String, Object> event = new LinkedHashMap<>();
@@ -77,12 +87,12 @@ public class OutboxOtpSender implements OtpSenderPort {
         event.put("env", env);
         event.put("source_service", sourceService);
         event.put("delivery_profile", deliveryProfile);
-        event.put("recipient", Map.of("phone_number", phoneE164));
+        event.put("recipient", recipient);
         event.put("payload", content);
 
         try {
-            unitOfWork.run(() -> outbox.append(
-                    new OutboxMessage("OtpNotification", eventId, Topics.NOTIFICATION_OTP_SMS, EVENT_TYPE, eventId, event)));
+            unitOfWork.run(() -> outbox.append(new OutboxMessage("OtpNotification", eventId,
+                    Topics.NOTIFICATION_OTP_REQUESTED, EVENT_TYPE, eventId, event)));
         } catch (DomainException e) {
             throw e;
         } catch (RuntimeException e) {

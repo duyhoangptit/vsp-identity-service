@@ -21,7 +21,11 @@ public record IdentityProperties(String env, Pii pii, Jwt jwt, Otp otp, Sms sms,
     public record Jwt(String keyId, String privateKeyPemPath, String publicKeyPemPath) {
     }
 
-    public record Otp(Integer maxAttempts, Duration ttl) {
+    /**
+     * {@code phoneChannels}/{@code emailChannels}: kênh mong muốn theo thứ tự ưu tiên cho OTP gửi tới SĐT/email, vd
+     * {@code [ZALO, SMS]}. Để trống thì SĐT là {@code [SMS]}, email là {@code [EMAIL]}.
+     */
+    public record Otp(Integer maxAttempts, Duration ttl, List<String> phoneChannels, List<String> emailChannels) {
     }
 
     /**

@@ -76,6 +76,10 @@ identity:
     consent-check: ${IDENTITY_CONSENT_CHECK:false}
   sms:
     provider: ${IDENTITY_SMS_PROVIDER:log}   # log | kafka (gửi lệnh sang hệ thống notification)
+  otp:
+    # Kênh mong muốn theo thứ tự ưu tiên; notification định tuyến và chuyển kênh khi lỗi. Thêm Zalo: [ZALO, SMS].
+    phone-channels: [SMS]
+    email-channels: [EMAIL]
   notification:
     source-service: identity_service         # TODO(notification-contract): chờ giá trị hệ thống vệ tinh chấp nhận
   internal:

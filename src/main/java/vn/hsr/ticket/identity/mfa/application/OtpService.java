@@ -9,6 +9,8 @@ import vn.hsr.ticket.identity.mfa.api.MfaApi;
 import vn.hsr.ticket.identity.mfa.api.OtpIssued;
 import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
 import vn.hsr.ticket.identity.mfa.api.OtpPurpose;
+import vn.hsr.ticket.identity.mfa.api.OtpRecipient;
+import vn.hsr.ticket.identity.mfa.domain.OtpChannels;
 import vn.hsr.ticket.identity.mfa.domain.OtpRecord;
 import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
 import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
@@ -24,21 +26,23 @@ public class OtpService implements MfaApi {
     private final PiiCipherPort cipher;
     private final RateLimiterPort rateLimiter;
     private final OtpPolicy policy;
+    private final OtpChannels channels;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     public OtpService(OtpStorePort store, OtpSenderPort sender, PiiCipherPort cipher, RateLimiterPort rateLimiter,
-                      OtpPolicy policy, Clock clock) {
+                      OtpPolicy policy, OtpChannels channels, Clock clock) {
         this.store = store;
         this.sender = sender;
         this.cipher = cipher;
         this.rateLimiter = rateLimiter;
         this.policy = policy;
+        this.channels = channels;
         this.clock = clock;
     }
 
     @Override
-    public OtpIssued requestOtp(String key, String phone, OtpPurpose purpose) {
+    public OtpIssued requestOtp(String key, OtpRecipient to, OtpPurpose purpose) {
         store.lockRemaining(key, purpose).ifPresent(left -> {
             throw new DomainException(IdentityError.OTP_LOCKED, null, left.toSeconds());
         });
@@ -60,7 +64,7 @@ public class OtpService implements MfaApi {
         // để người dùng không bị cooldown chặn gửi lại.
         store.put(key, purpose, new OtpRecord(hash(key, purpose, code), now, now.plus(policy.ttl())), policy.ttl());
         try {
-            sender.send(phone, code, purpose, policy.ttl());
+            sender.send(to, channels.forRecipient(to), code, purpose, policy.ttl());
         } catch (RuntimeException e) {
             store.delete(key, purpose);
             throw e;

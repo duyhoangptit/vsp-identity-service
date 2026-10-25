@@ -14,7 +14,7 @@ public final class UserIdentifier {
     private final IdentifierType type;
     private byte[] valueHash;
     private byte[] valueEnc;
-    private final int encKeyVersion;
+    private int encKeyVersion;
     private final boolean primary;
     private Instant verifiedAt;
     private Instant deletedAt;
@@ -34,6 +34,14 @@ public final class UserIdentifier {
     public static UserIdentifier verified(UUID id, IdentifierType type, byte[] valueHash, byte[] valueEnc,
                                           int encKeyVersion, boolean primary, Instant now) {
         return new UserIdentifier(id, type, valueHash, valueEnc, encKeyVersion, primary, now, null);
+    }
+
+    /** Thay giá trị bằng giá trị mới vừa xác thực OTP (đổi SĐT/email). Giá trị cũ không được giữ lại. */
+    void replace(byte[] newHash, byte[] newEnc, int newKeyVersion, Instant now) {
+        this.valueHash = newHash;
+        this.valueEnc = newEnc;
+        this.encKeyVersion = newKeyVersion;
+        this.verifiedAt = now;
     }
 
     /** Ẩn danh hoá theo NĐ13: xoá giá trị, giữ khoá để audit. */

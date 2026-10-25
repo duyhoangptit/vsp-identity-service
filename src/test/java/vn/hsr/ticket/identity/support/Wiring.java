@@ -6,8 +6,10 @@ import vn.hsr.ticket.identity.account.api.ConsentAcceptance;
 import vn.hsr.ticket.identity.account.application.AccountErasureService;
 import vn.hsr.ticket.identity.account.application.AccountService;
 import vn.hsr.ticket.identity.auth.application.AuthService;
+import vn.hsr.ticket.identity.auth.application.IdentifierChangeService;
 import vn.hsr.ticket.identity.credential.application.CredentialService;
 import vn.hsr.ticket.identity.mfa.application.OtpService;
+import vn.hsr.ticket.identity.mfa.domain.OtpChannels;
 import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.session.application.SessionService;
@@ -42,6 +44,7 @@ public final class Wiring {
     public final CredentialService credentials;
     public final AccountService accounts;
     public final AccountErasureService erasure;
+    public final IdentifierChangeService identifierChange;
     public final OtpService otp;
     public final SessionService sessions;
     public final TokenService tokens;
@@ -60,10 +63,12 @@ public final class Wiring {
         sessions = new SessionService(sessionRepository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL);
         accounts = new AccountService(accountRepository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock,
                 consentCatalogCheck);
-        otp = new OtpService(new Fakes.MemoryOtpStore(), sender, cipher, limiter, OtpPolicy.defaults(), clock);
+        otp = new OtpService(new Fakes.MemoryOtpStore(), sender, cipher, limiter, OtpPolicy.defaults(),
+                new OtpChannels(List.of("ZALO", "SMS"), List.of("EMAIL")), clock);
         tokens = new TokenService(issuer, staffClaims, new Fakes.MemoryRefreshStore(clock), sessions, tenants, outbox,
                 uow, clock);
         credentials = new CredentialService(credentialRepository, hasher, throttle, uow, clock, 2);
+        identifierChange = new IdentifierChangeService(accounts, otp, limiter, clock);
         erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, outbox, uow, clock);
         auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
     }

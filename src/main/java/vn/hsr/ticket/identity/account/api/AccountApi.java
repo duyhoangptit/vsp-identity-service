@@ -38,6 +38,28 @@ public interface AccountApi {
     String identifierKeyOf(UUID userId);
 
     /**
+     * Khoá ổn định (không phải PII) của một giá trị SĐT/email trong realm của người dùng, dùng làm khoá OTP khi đổi
+     * định danh. {@code value} đã chuẩn hoá ({@link PhoneNumber#e164()}, {@link EmailAddress#value()}).
+     */
+    String contactKey(UUID userId, ContactType type, String value);
+
+    /**
+     * Kiểm tra trước khi gửi OTP đổi định danh: chỉ tài khoản khách đang hoạt động (định danh nhân viên do IdP quản lý),
+     * giá trị khác giá trị hiện tại và chưa thuộc tài khoản khác.
+     *
+     * @throws vn.hsr.ticket.identity.shared.kernel.DomainException NOT_FOUND, FORBIDDEN (nhân viên), ACCOUNT_LOCKED,
+     *         VALIDATION_FAILED (trùng giá trị hiện tại), IDENTIFIER_EXISTS
+     */
+    void ensureContactChangeable(UUID userId, ContactType type, String value);
+
+    /**
+     * Đặt SĐT/email mới (đã xác thực OTP) và phát {@code identity.user.contact_changed.v1} (không mang giá trị) trong
+     * cùng transaction. Ném như {@link #ensureContactChangeable}; hai tài khoản cùng đổi sang một giá trị thì tài khoản
+     * sau nhận IDENTIFIER_EXISTS.
+     */
+    void changeContact(UUID userId, ContactType type, String value);
+
+    /**
      * Vô hiệu hoá tài khoản, thu hồi mọi phiên (token cũ bị chặn trong ≤ 60 giây) và phát
      * {@code identity.user.disabled.v1}. Không tự vô hiệu hoá chính mình.
      *

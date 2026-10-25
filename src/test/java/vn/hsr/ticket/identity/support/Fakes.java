@@ -213,11 +213,16 @@ public final class Fakes {
         public int sent;
         public String lastCode;
         public String lastPhone;
+        public String lastEmail;
+        public List<String> lastChannels;
 
         @Override
-        public void send(String phoneE164, String code, OtpPurpose purpose, java.time.Duration ttl) {
+        public void send(vn.hsr.ticket.identity.mfa.api.OtpRecipient to, List<String> channels, String code,
+                         OtpPurpose purpose, java.time.Duration ttl) {
             sent++;
-            lastPhone = phoneE164;
+            lastPhone = to.phone();
+            lastEmail = to.email();
+            lastChannels = channels;
             lastCode = code;
         }
     }

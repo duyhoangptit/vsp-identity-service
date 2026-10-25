@@ -36,14 +36,17 @@ import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisRegistrationTicketS
 import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
 import vn.hsr.ticket.identity.account.infrastructure.persistence.JdbcUserAccountRepository;
 import vn.hsr.ticket.identity.auth.api.AuthApi;
+import vn.hsr.ticket.identity.auth.api.IdentifierChangeApi;
 import vn.hsr.ticket.identity.auth.application.AuthService;
+import vn.hsr.ticket.identity.auth.application.IdentifierChangeService;
 import vn.hsr.ticket.identity.mfa.api.MfaApi;
 import vn.hsr.ticket.identity.mfa.application.OtpService;
+import vn.hsr.ticket.identity.mfa.domain.OtpChannels;
 import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
 import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
 import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
 import vn.hsr.ticket.identity.mfa.infrastructure.client.LoggingOtpSender;
-import vn.hsr.ticket.identity.mfa.infrastructure.client.OutboxOtpSender;
+import vn.hsr.ticket.identity.mfa.infrastructure.client.NotificationOtpSender;
 import vn.hsr.ticket.identity.mfa.infrastructure.redis.RedisOtpStore;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
@@ -247,7 +250,7 @@ public class IdentityBeans {
         }
         if ("kafka".equals(props.sms().provider())) {
             var n = props.notification();
-            return new OutboxOtpSender(outbox, uow, clock, props.env(),
+            return new NotificationOtpSender(outbox, uow, clock, props.env(),
                     n == null || n.sourceService() == null ? "identity_service" : n.sourceService());
         }
         throw new IllegalStateException("Nhà cung cấp SMS chưa được cài đặt: " + props.sms().provider());
@@ -260,8 +263,12 @@ public class IdentityBeans {
         int maxAttempts = props.otp() != null && props.otp().maxAttempts() != null
                 ? props.otp().maxAttempts() : d.maxAttempts();
         Duration ttl = props.otp() != null && props.otp().ttl() != null ? props.otp().ttl() : d.ttl();
+        var otp = props.otp();
+        OtpChannels channels = new OtpChannels(
+                otp != null && otp.phoneChannels() != null ? otp.phoneChannels() : OtpChannels.DEFAULTS.phone(),
+                otp != null && otp.emailChannels() != null ? otp.emailChannels() : OtpChannels.DEFAULTS.email());
         return new OtpService(store, sender, cipher, limiter, new OtpPolicy(d.length(), ttl, maxAttempts,
-                d.resendCooldown(), d.maxSendsPerHour(), d.lockDuration()), clock);
+                d.resendCooldown(), d.maxSendsPerHour(), d.lockDuration()), channels, clock);
     }
 
     // ---- session
@@ -342,6 +349,11 @@ public class IdentityBeans {
                     DeviceTrustPort devices, OutboxPort outbox, UnitOfWorkPort uow,
                     Clock clock) {
         return new AuthService(accounts, mfa, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
+    }
+
+    @Bean
+    IdentifierChangeApi identifierChangeApi(AccountApi accounts, MfaApi mfa, RateLimiterPort limiter, Clock clock) {
+        return new IdentifierChangeService(accounts, mfa, limiter, clock);
     }
 
     @Bean

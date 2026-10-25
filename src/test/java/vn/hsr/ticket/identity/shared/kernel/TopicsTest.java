@@ -9,7 +9,8 @@ class TopicsTest {
 
     @Test
     void topic_that_co_tien_to_env() {
-        assertThat(Topics.qualified("dev", Topics.NOTIFICATION_OTP_SMS)).isEqualTo("dev.notification.otp.sms.v1");
+        assertThat(Topics.qualified("dev", Topics.NOTIFICATION_OTP_REQUESTED))
+                .isEqualTo("dev.notification.otp.requested.v1");
         assertThat(Topics.qualified("prod", Topics.USER_REGISTERED)).isEqualTo("prod.identity.user.registered.v1");
     }
 

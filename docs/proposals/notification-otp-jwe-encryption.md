@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Trạng thái | ĐỀ XUẤT, chờ đội notification xác nhận |
-| Phạm vi | Lệnh `NOTIFICATION_REQUESTED` trên `<env>.notification.otp.sms.v1` (sau này `<env>.notification.otp.email.v1`, `<env>.notification.otp.push.v1`) |
+| Phạm vi | Lệnh `NOTIFICATION_REQUESTED` trên `<env>.notification.otp.requested.v1` (một topic cho mọi kênh; kênh nằm trong `delivery_profile.channels`) |
 | Bên gửi | identity-service (và các service khác muốn gửi OTP) |
 | Bên nhận | Hệ thống notification vệ tinh (SMS, email, push) |
 
@@ -42,14 +42,14 @@ Các trường dùng để định tuyến vẫn để rõ, để notification �
   "env": "prod",
   "source_service": "identity_service",
   "delivery_profile": {
-    "channels": ["sms"],
+    "channels": ["ZALO", "SMS"],
     "is_otp": true,
     "priority": "HIGH",
     "ttl_seconds": 300,
     "retry_count": 0
   },
   "payload": {
-    "template_id": "tpl_auth_sms_otp_v1",
+    "template_id": "tpl_auth_otp_v1",
     "language": "vi"
   },
   "secure": "eyJhbGciOiJFQ0RILUVTK0EyNTZLVyIsImVuYyI6IkEyNTZHQ00iLCJraWQiOiJub3RpZi1wcm9kLTIwMjYxMCIsImN0eSI6Im5vdGlmaWNhdGlvbi1zZWN1cmUrdjEifQ...."
@@ -104,7 +104,7 @@ Quy tắc:
 
 ## 6. Phía identity-service
 
-- `OutboxOtpSender` mã hoá `secure` bằng Nimbus (`ECDHEncrypter`) trước khi ghi outbox. Khi đó outbox và Kafka chỉ chứa bản mã.
+- `NotificationOtpSender` mã hoá `secure` bằng Nimbus (`ECDHEncrypter`) trước khi ghi outbox. Khi đó outbox và Kafka chỉ chứa bản mã.
 - Thêm port `NotificationKeyPort` (lấy public key theo JWKS, có cache) ở `mfa/domain`. Adapter đặt ở `infrastructure`.
 - Cấu hình mới: `identity.notification.jwks-uri`, hoặc `identity.notification.public-key-pem` cho môi trường test.
 - Cờ chuyển tiếp `identity.notification.encrypt=true` (mặc định). Chỉ được tắt ở môi trường test, để không lỡ gửi dạng rõ ở môi trường thật.

@@ -12,6 +12,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import vn.hsr.ticket.identity.account.api.AccountApi;
+import vn.hsr.ticket.identity.account.api.EmailAddress;
+import vn.hsr.ticket.identity.account.api.ContactType;
+import vn.hsr.ticket.identity.account.api.ContactChangedPayload;
 import vn.hsr.ticket.identity.account.api.AccountView;
 import vn.hsr.ticket.identity.account.api.ConsentAcceptance;
 import vn.hsr.ticket.identity.account.api.ContactsAccessedPayload;
@@ -42,6 +45,7 @@ import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
 public class AccountService implements AccountApi {
 
     static final String PHONE_CONTEXT = "identifier:phone";
+    static final String EMAIL_CONTEXT = "identifier:email";
     static final int MAX_CONSENTS = 20;
     private static final Pattern CONSENT_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
 
@@ -215,6 +219,67 @@ public class AccountService implements AccountApi {
                 Topics.CONTACTS_ACCESSED, "ContactsAccessed",
                 new ContactsAccessedPayload(userId, caller, clock.instant()))));
         return new ContactsView(userId, phone, email);
+    }
+
+    @Override
+    public String contactKey(UUID userId, ContactType type, String value) {
+        UserAccount account = repository.findById(userId)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+        return account.tenantId() + ":" + HexFormat.of().formatHex(contactHash(type, value));
+    }
+
+    @Override
+    public void ensureContactChangeable(UUID userId, ContactType type, String value) {
+        UserAccount account = changeableAccount(userId);
+        byte[] hash = contactHash(type, value);
+        IdentifierType identifierType = IdentifierType.valueOf(type.name());
+        repository.findByIdentifier(account.tenantId(), identifierType, hash).ifPresent(owner -> {
+            throw owner.id().equals(userId)
+                    ? new DomainException(IdentityError.VALIDATION_FAILED, "Giá trị mới trùng giá trị hiện tại")
+                    : new DomainException(IdentityError.IDENTIFIER_EXISTS);
+        });
+    }
+
+    @Override
+    public void changeContact(UUID userId, ContactType type, String value) {
+        byte[] hash = contactHash(type, value);
+        IdentifierType identifierType = IdentifierType.valueOf(type.name());
+        unitOfWork.run(() -> {
+            UserAccount account = changeableAccount(userId);
+            repository.findByIdentifier(account.tenantId(), identifierType, hash)
+                    .filter(owner -> !owner.id().equals(userId))
+                    .ifPresent(owner -> {
+                        throw new DomainException(IdentityError.IDENTIFIER_EXISTS);
+                    });
+            var now = clock.instant();
+            PiiCipherPort.EncryptedValue encrypted = cipher.encrypt(value);
+            if (!account.changeIdentifier(identifierType, Ulid.next(clock), hash, encrypted.ciphertext(),
+                    encrypted.keyVersion(), now)) {
+                return;
+            }
+            repository.save(account);
+            outbox.append(OutboxPort.OutboxMessage.of("UserAccount", userId.toString(), Topics.CONTACT_CHANGED,
+                    "ContactChanged", new ContactChangedPayload(userId, type.name(), now)));
+        });
+    }
+
+    private UserAccount changeableAccount(UUID userId) {
+        UserAccount account = repository.findById(userId).filter(a -> a.status() != AccountStatus.DELETED)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+        if (!"CUSTOMER".equals(tenants.requireById(account.tenantId()).realmType())) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Định danh nhân viên do hệ thống SSO quản lý");
+        }
+        if (!account.canLogin()) {
+            throw new DomainException(IdentityError.ACCOUNT_LOCKED);
+        }
+        return account;
+    }
+
+    private byte[] contactHash(ContactType type, String value) {
+        return switch (type) {
+            case PHONE -> cipher.blindIndex(PHONE_CONTEXT, PhoneNumber.parse(value).e164());
+            case EMAIL -> cipher.blindIndex(EMAIL_CONTEXT, EmailAddress.parse(value).value());
+        };
     }
 
     private String decryptPrimary(UserAccount account, IdentifierType type) {

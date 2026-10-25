@@ -45,9 +45,11 @@
 | Adapter JDBC/Redis/Nimbus/Web, `IdentityBeans`, outbox + relay Kafka | Có. `mvn verify` chạy được (surefire + failsafe). `*IntegrationTest` (Testcontainers PG16) phủ relay outbox và toàn bộ migration trên DB sạch. Relay: gửi cả lô song song rồi chờ (tối đa 10s), lỗi một hàng không rollback hàng khác, thử lại chờ 10s x 2^n (trần 15 phút), quá 20 lần thì `DEAD` (log ERROR, cần xử lý tay); metric `identity_outbox_published_total`, `_failed_total`, `_dead_total`; `max.block.ms=5000`. Chưa có metric số hàng tồn và công cụ đẩy lại hàng `DEAD` |
 | `credential` (mật khẩu, PIN), `stepup`, `federation` (social/VNeID), `device` (passkey, device key), `staffbroker` (SSO authentik), `risk`, endpoint admin/nội bộ, policy YAML | Chưa làm, thư mục module có sẵn |
 | Khoá ký | `LocalSigningKeyProvider` sinh lúc khởi động, mỗi realm một khoá (kid `<keyId>-<tenant>`), **không dùng cho môi trường thật**; cần provider Vault + vòng đời khoá (B.5.4). JWKS theo tenant, 404 nếu tenant lạ, `Cache-Control: max-age=600` |
-| SMS / OTP | `identity.sms.provider=kafka` dùng `OutboxOtpSender`: ghi lệnh `NOTIFICATION_REQUESTED` vào outbox, relay đẩy lên `<env>.notification.otp.sms.v1` (`identity.notification.source-service`); hệ thống notification vệ tinh gửi SMS. Mặc định `log` (`LoggingOtpSender`, chỉ local). `OtpService` lưu OTP vào Redis trước rồi mới giao lệnh, giao lệnh lỗi thì xoá bản ghi. Gửi bất đồng bộ nên API trả thành công khi lệnh đã vào outbox, chưa chắc SMS đã tới. **TODO chờ hợp đồng:** mã hoá SĐT và mã OTP bằng JWE (đề xuất `docs/proposals/notification-otp-jwe-encryption.md`; hiện dạng rõ trong `platform.outbox` và Kafka, chấp nhận khi đang test), `template_id`, `source_service`, trường nào bắt buộc, topic email/push `<env>.notification.otp.email|push.v1` (chưa dùng), `trace_id` lấy từ `X-Correlation-Id`, phản hồi lỗi giao SMS. Lệnh OTP là ngoại lệ có chủ đích của quy ước "payload không chứa SĐT" ở A.3 |
+| SMS / OTP | `identity.sms.provider=kafka` dùng `NotificationOtpSender`: ghi một lệnh `NOTIFICATION_REQUESTED` vào outbox, relay đẩy lên **một topic cho mọi kênh** `<env>.notification.otp.requested.v1`; kênh mong muốn nằm trong `delivery_profile.channels` theo thứ tự ưu tiên (`identity.otp.phone-channels`, mặc định `[SMS]`; `identity.otp.email-channels`, mặc định `[EMAIL]`), notification định tuyến, chọn mẫu theo kênh và chuyển kênh khi lỗi. Thêm kênh (vd Zalo `[ZALO, SMS]`) chỉ sửa cấu hình. `recipient` chỉ chứa đúng nơi nhận (`phone_number` hoặc `email`); `template_id` theo mục đích (`tpl_auth_otp_v1`), `parameters.purpose` cho biết `LOGIN`/`STEP_UP`/`RECOVERY`/`IDENTIFIER_CHANGE`; không gửi `title`/`body`. Mặc định `log` (`LoggingOtpSender`, chỉ local). `OtpService` lưu OTP vào Redis trước rồi mới giao lệnh, giao lệnh lỗi thì xoá bản ghi. Gửi bất đồng bộ nên API trả thành công khi lệnh đã vào outbox, chưa chắc tin đã tới. **TODO chờ hợp đồng:** đội notification xác nhận topic gộp và schema (thay cho `<env>.notification.otp.sms|email|push` họ đưa ban đầu), mã hoá `recipient`/`parameters` bằng JWE (đề xuất `docs/proposals/notification-otp-jwe-encryption.md`; hiện dạng rõ trong `platform.outbox` và Kafka, chấp nhận khi đang test), `template_id`, `source_service`, `trace_id` lấy từ `X-Correlation-Id`, phản hồi lỗi giao tin. Lệnh OTP là ngoại lệ có chủ đích của quy ước "payload không chứa SĐT" ở A.3 |
 | `/logout` | Lấy `sid` từ access token (spring-security resource server) |
 | Xoá dữ liệu (NĐ13) | Consumer `<env>.passenger.pii.erased.v1` (`PiiErasedListener`, group `identity-service`) đọc `userRef` (null thì bỏ qua) và gọi `AccountErasureApi.erase`: trong một transaction ẩn danh định danh (`value_enc`/`value_hash` NULL, `DELETED`), xoá mật khẩu và liên kết IdP, thu hồi mọi phiên (`ACCOUNT_DELETED`) kèm mốc `uid`, phát `identity.user.erased.v1`; idempotent. Error handler chung cho consumer: thử lại 1s→30s tối đa 2 phút rồi sang `<topic>.dlt`; message sai định dạng vào DLT ngay. Còn thiếu: chốt schema sự kiện với passenger (`TODO(contract)`), xoá `user_device`/`credential_key`/`mfa_factor` khi các module đó ghi dữ liệu, device trust token ở Redis tự hết hạn (không xoá vì auth phụ thuộc account), tách consumer sang deployment `identity-admin`, cảnh báo khi DLT có message |
+| Chốt ca POS | Consumer `<env>.pos.shift.closed.v1` (`PosShiftClosedListener`) đọc `staffUserId`, `closedAt` và gọi `SessionApi.revokeChannel`: thu hồi phiên kênh `POS` của nhân viên mở trước `closedAt` (lý do `SHIFT_CLOSED`); không đặt mốc `uid` nên phiên BO và phiên ca sau vẫn dùng được; gửi lại an toàn. Thiếu/sai trường thì vào DLT. Còn thiếu: chốt schema với BC-10 (`TODO(contract)`), đọc `closeOnShiftClose` từ policy |
+| Đổi SĐT/email | `POST /api/v1/me/identifiers/otp {type: PHONE|EMAIL, value}` rồi `POST /api/v1/me/identifiers {type, value, otp}` (204). Cần token có `auth_time` trong 10 phút (nếu không `IDN-4034`); OTP purpose `IDENTIFIER_CHANGE` gửi tới giá trị mới (cùng topic `notification.otp.requested.v1`, kênh theo `identity.otp.*-channels`), gắn với cả người dùng và giá trị; tối đa 5 lần xin/giờ; giá trị của tài khoản khác `IDN-4091`, trùng giá trị hiện tại `IDN-4222`; nhân viên `IDN-4031`. Thay tại chỗ định danh đang dùng (email chưa có thì thêm, không phải định danh chính), phát `identity.user.contact_changed.v1` (`userId`, `identifierType`, `changedAt`). Email chuẩn hoá chữ thường, blind index context `identifier:email`. Còn thiếu: báo cho SĐT/email cũ (`TODO(contact-alert)`), xoá định danh, mẫu email OTP (`TODO(notification-contract)`) |
 | Consent khi đăng ký | `/register` kiểm consent với danh mục của passenger (`ConsentCatalogPort`, cache 5 phút, dùng bản cũ tối đa 1 giờ rồi fail-closed 503). Server đặt `acceptedAt`. **Đang tạm tắt** đối chiếu với danh mục (`identity.passenger.consent-check=false`, biến `IDENTITY_CONSENT_CHECK`; `TODO(consent-catalog)`): chỉ kiểm định dạng mã, trùng, tối đa 20 mục, không kiểm mục bắt buộc/phiên bản/mã lạ. Bật lại trước khi lên môi trường thật. Còn thiếu: mTLS tới passenger (TODO trong `IdentityBeans`), và passenger phải cài `GET /internal/v1/consent-purposes` (mục 9) |
 | `auth_session.user_device_id`, `deviceRef` | Chưa lưu vì module `device` chưa có |
 | Lưu trữ | Adapter ghi dữ liệu dùng `JdbcClient`, lệch baseline (JPA); chuyển sang JPA nếu đội yêu cầu |
@@ -64,7 +66,8 @@
 ## A.6 Điểm lệch/mở cần chú ý
 - OTP: thiết kế chốt sai 3 lần khoá 30 phút (BR-100, IDN-4233); SRS có một chỗ ghi 5 lần. Mặc định 3, cấu hình `identity.otp.max-attempts`.
 - BR-101: phiên nhân viên 8 giờ hoặc chốt ca; mới có hằng số phiên khách 30 ngày trong `AuthService`.
-- Lý do thu hồi phiên phải thuộc tập CHECK của `auth_session.revoke_reason` (`LOGOUT`, `REUSE_DETECTED`, `ADMIN`, `ACCOUNT_DELETED`, ...).
+- Lý do thu hồi phiên phải thuộc tập CHECK của `auth_session.revoke_reason` (`LOGOUT`, `REUSE_DETECTED`, `ADMIN`, `ACCOUNT_DELETED`, `SHIFT_CLOSED`, ...).
+- Body JSON hỏng, giá trị enum lạ hoặc path variable sai kiểu trả 422 `IDN-4222` (`ProblemExceptionHandler`), không phải 500.
 - `platform.gen_uuid_v7()` được thay bằng bản không cần pgcrypto (`V202610232250`): bản đầu chỉ chạy khi DB user tên `identity`. Hai migration `platform` mới (`V202610232200`, `V202610232250`) thuộc đội Platform ở môi trường thật, cần báo họ.
 - Sự kiện đăng ký mang `requestId` (không phải `sid`).
 - Ngoại lệ có chủ đích với mục 3.2 ("không bao trùm nhiều module"): `AuthService.register` và `loginWithOtp` bọc đăng ký (nếu mới), phiên, `recordLogin` và sự kiện `login_succeeded` trong một `UnitOfWorkPort`, chỉ qua `api` của từng module (không `@Transactional`). Lý do: không để có phiên mà thiếu sự kiện audit. Refresh token ghi Redis trong khối này; DB rollback thì token mồ côi chỉ dẫn tới `IDN-4013`.
@@ -680,7 +683,7 @@ Theo 05-TECHSTACK §4: tiền tố `/api/v1`, header `Idempotency-Key`, `X-Chann
 | `POST /api/v1/auth/refresh` | Xoay vòng token | token |
 | `POST /api/v1/auth/logout`, `/logout-all` | Đăng xuất | token |
 | `GET /api/v1/me/sessions`, `DELETE /api/v1/me/sessions/{sid}` | "Thiết bị của tôi" | token |
-| `PUT /api/v1/me/password`, `POST /api/v1/me/identifiers`, `POST /api/v1/me/federated/{provider}` | Quản lý tài khoản (yêu cầu step-up MFA) | auth |
+| `PUT /api/v1/me/password`, `POST /api/v1/me/identifiers` (cùng `/otp` để xin mã cho giá trị mới), `POST /api/v1/me/federated/{provider}` | Quản lý tài khoản (yêu cầu step-up MFA; đổi định danh dùng `auth_time` ≤ 10 phút) | auth |
 | `GET /t/{tenant}/.well-known/jwks.json` | JWKS cho gateway và `platform-security` | token |
 
 ### 8.2 Backoffice và quản trị
@@ -727,6 +730,7 @@ Theo 05-TECHSTACK §4: tiền tố `/api/v1`, header `Idempotency-Key`, `X-Chann
 | `IDN-4221` | 422 | `SCOPE_REQUIRED`: vai trò cần phạm vi nhưng không khai |
 | `IDN-4014` | 401 | Xác nhận giao dịch sai (PIN hoặc chữ ký không hợp lệ) |
 | `IDN-4033` | 403 | `STEP_UP_REQUIRED`: cần xác nhận giao dịch (kèm `challengeId`) |
+| `IDN-4034` | 403 | `REAUTH_REQUIRED`: thao tác nhạy cảm cần đăng nhập lại (lần xác thực gần nhất quá 10 phút) |
 | `IDN-4101` | 410 | Challenge đã dùng hoặc hết hạn |
 | `IDN-4231` | 423 | Tài khoản đang bị khoá do sai mật khẩu |
 | `IDN-4232` | 423 | PIN thanh toán bị khoá |
@@ -744,18 +748,18 @@ Topic theo mẫu `<miền>.<thực thể>.<sự kiện>.v1`, CloudEvents, JSON S
 | Topic | Producer | Consumer | Mục đích |
 |---|---|---|---|
 | `identity.user.registered.v1` | identity-auth | passenger (BC-08) | Tạo hồ sơ hành khách, giữ `user_ref`, ghi consent. **Không chứa PII** (mục 2.3) |
-| `identity.user.contact_changed.v1` | identity-auth | passenger | Đổi SĐT hoặc email: passenger lấy lại qua API nội bộ. Không chứa giá trị mới |
+| `identity.user.contact_changed.v1` | identity-auth | passenger | Đổi SĐT hoặc email: passenger lấy lại qua API nội bộ. Payload `userId`, `identifierType` (`PHONE`/`EMAIL`), `changedAt`; không chứa giá trị mới |
 | `identity.device.bound.v1`, `identity.device.revoked.v1` | identity-auth | audit, risk, ví | Gắn hoặc gỡ khoá thiết bị. Ví dùng để hạ hạn mức thiết bị mới (giai đoạn ví) |
 | `identity.credential.changed.v1` | identity-auth | audit, risk, notification | Đổi mật khẩu, PIN, MFA. Cảnh báo cho chủ tài khoản |
 | `identity.stepup.verified.v1`, `identity.stepup.failed.v1` | identity-auth | audit, risk | Dấu vết xác nhận giao dịch, chống dò PIN (giai đoạn ví) |
-| `pos.shift.closed.v1` | pos (BC-10) | identity-admin | Thu hồi phiên POS của ca (BR-101) |
+| `pos.shift.closed.v1` | pos (BC-10) | identity-admin | Thu hồi phiên POS của ca (BR-101). Identity đọc `staffUserId` (uuid) và `closedAt` (ISO-8601) |
 | `identity.user.disabled.v1` | identity-admin | pos, opsmonitoring, audit | Chấm dứt ca, ghi nhận |
 | `identity.user.erased.v1` | identity-admin | audit | Bằng chứng đã xoá dữ liệu đăng nhập theo yêu cầu NĐ13: `userId`, `erasedAt`. Không chứa PII |
 | `identity.auth.login_succeeded.v1`, `identity.auth.login_failed.v1` | identity-auth | audit, risk | Audit và phát hiện bất thường |
 | `identity.auth.token_reuse_detected.v1` | identity-token | audit, notification | Cảnh báo bảo mật cho chủ tài khoản |
 | `identity.contacts.accessed.v1` | identity-auth | audit | Dấu vết mỗi lần passenger đọc SĐT/email giải mã: `userId`, `caller`, `accessedAt`. Không chứa PII |
 | `identity.session.revoked.v1` | identity-token, identity-admin | audit | |
-| `notification.otp.sms.v1` | identity-auth | notification (vệ tinh) | Lệnh gửi OTP SMS (`NOTIFICATION_REQUESTED`, `delivery_profile.is_otp=true`). Mang SĐT và mã OTP nên phải mã hoá trường (TODO) và retention ngắn. Topic email/push cùng mẫu (`notification.otp.email|push.v1`), chưa dùng |
+| `notification.otp.requested.v1` | identity-auth | notification (vệ tinh) | Lệnh gửi OTP cho mọi kênh (`NOTIFICATION_REQUESTED`, `delivery_profile.is_otp=true`, `delivery_profile.channels` theo thứ tự ưu tiên). Notification định tuyến kênh. Mang SĐT/email và mã OTP nên phải mã hoá trường (TODO) và retention ngắn |
 | `identity.role.assigned.v1`, `identity.role.revoked.v1` | identity-admin | audit | Dấu vết phân quyền |
 | `passenger.pii.erased.v1` | passenger | identity-admin | Ẩn danh hoá định danh, thu hồi phiên. Identity chỉ đọc `userRef` (uuid hoặc null) |
 
