@@ -3,6 +3,7 @@ package vn.hsr.ticket.identity.shared.infrastructure.security;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -23,9 +24,10 @@ import vn.hsr.ticket.identity.token.api.VerificationKeysApi;
 
 /**
  * Resource server cho các endpoint cần biết người gọi (/me/*, /logout, backoffice sau này). Mặc định mọi đường dẫn
- * đều phải đăng nhập; chỉ các đường dẫn công khai dưới đây được mở. {@code /internal/**} đóng hẳn cho tới khi có
- * xác thực dịch vụ. Hiện chỉ mở GET contacts cho chứng chỉ client (mTLS) có CN trong
- * {@code identity.internal.contacts-callers}; yêu cầu TLS bật {@code client-auth} ở môi trường thật.
+ * đều phải đăng nhập; chỉ các đường dẫn công khai dưới đây được mở. {@code /internal/**} chỉ nhận chứng chỉ client
+ * (mTLS): mỗi endpoint mở cho các CN khai trong {@code identity.internal.<endpoint>-callers} (mặc định rỗng là chưa ai
+ * gọi được, trừ contacts cho passenger), đường dẫn nội bộ khác đóng hẳn. Yêu cầu TLS bật {@code client-auth} ở môi
+ * trường thật.
  */
 @Configuration
 @EnableWebSecurity
@@ -37,16 +39,27 @@ public class IdentitySecurityConfig {
     }
 
     @Bean
-    AuthenticationManagerResolver<HttpServletRequest> tenantJwtResolver(TenantApi tenants, VerificationKeysApi keys,
-                                                                       SessionApi sessions) {
-        return new TenantJwtAuthenticationManagerResolver(tenants, keys, sessions);
+    TenantJwtDecoders tenantJwtDecoders(TenantApi tenants, VerificationKeysApi keys, SessionApi sessions) {
+        return new TenantJwtDecoders(tenants, keys, sessions);
+    }
+
+    @Bean
+    AuthenticationManagerResolver<HttpServletRequest> tenantJwtResolver(TenantJwtDecoders decoders) {
+        return new TenantJwtAuthenticationManagerResolver(decoders);
     }
 
     /** Danh tính service từ CN của chứng chỉ client; chỉ các CN khai trong cấu hình mới có quyền. */
     @Bean
     UserDetailsService serviceDirectory(
-            @Value("${identity.internal.contacts-callers:passenger}") List<String> contactsCallers) {
-        return new ServiceIdentity(contactsCallers);
+            @Value("${identity.internal.contacts-callers:passenger}") List<String> contactsCallers,
+            @Value("${identity.internal.session-revoke-callers:}") List<String> sessionRevokeCallers,
+            @Value("${identity.internal.introspect-callers:}") List<String> introspectCallers,
+            @Value("${identity.internal.authz-context-callers:}") List<String> authzContextCallers) {
+        return new ServiceIdentity(Map.of(
+                ServiceIdentity.CONTACTS_READ, contactsCallers,
+                ServiceIdentity.SESSIONS_REVOKE, sessionRevokeCallers,
+                ServiceIdentity.TOKENS_INTROSPECT, introspectCallers,
+                ServiceIdentity.AUTHZ_READ, authzContextCallers));
     }
 
     @Bean
@@ -73,6 +86,12 @@ public class IdentitySecurityConfig {
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.GET, "/internal/v1/users/*/contacts")
                         .hasAuthority(ServiceIdentity.CONTACTS_READ)
+                        .requestMatchers(HttpMethod.POST, "/internal/v1/sessions/*/revoke")
+                        .hasAuthority(ServiceIdentity.SESSIONS_REVOKE)
+                        .requestMatchers(HttpMethod.POST, "/internal/v1/tokens/introspect")
+                        .hasAuthority(ServiceIdentity.TOKENS_INTROSPECT)
+                        .requestMatchers(HttpMethod.GET, "/internal/v1/users/*/authz-context")
+                        .hasAuthority(ServiceIdentity.AUTHZ_READ)
                         .requestMatchers("/internal/**").denyAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint(problems).accessDeniedHandler(problems))

@@ -31,4 +31,7 @@ public interface RbacApi {
 
     /** Tập quyền hiệu lực của người dùng, hợp của các vai trò ACTIVE. */
     Set<String> permissionsOf(UUID userId);
+
+    /** Vai trò ACTIVE, permission và phạm vi ABAC hiện hành (claim token nhân viên, API authz-context). */
+    AuthzContextView authzContext(UUID userId);
 }

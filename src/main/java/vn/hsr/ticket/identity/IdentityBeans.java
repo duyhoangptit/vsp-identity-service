@@ -25,6 +25,7 @@ import vn.hsr.ticket.identity.account.api.AccountErasureApi;
 import vn.hsr.ticket.identity.account.application.AccountErasureService;
 import vn.hsr.ticket.identity.account.application.AccountService;
 import vn.hsr.ticket.identity.account.infrastructure.messaging.PiiErasedListener;
+import vn.hsr.ticket.identity.session.infrastructure.messaging.PosShiftClosedListener;
 import vn.hsr.ticket.identity.account.domain.ConsentCatalogPort;
 import vn.hsr.ticket.identity.account.domain.ConsentPurpose;
 import vn.hsr.ticket.identity.account.infrastructure.client.CachingConsentCatalog;
@@ -99,6 +100,8 @@ import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
 import vn.hsr.ticket.identity.token.api.TokenApi;
 import vn.hsr.ticket.identity.token.application.TokenService;
 import vn.hsr.ticket.identity.token.domain.AccessTokenIssuerPort;
+import vn.hsr.ticket.identity.token.domain.StaffClaimsPort;
+import vn.hsr.ticket.identity.token.infrastructure.rbac.RbacStaffClaimsAdapter;
 import vn.hsr.ticket.identity.token.domain.RefreshTokenStorePort;
 import vn.hsr.ticket.identity.token.infrastructure.jwt.LocalSigningKeyProvider;
 import vn.hsr.ticket.identity.token.infrastructure.jwt.NimbusAccessTokenIssuer;
@@ -175,6 +178,12 @@ public class IdentityBeans {
     @Bean
     PiiErasedListener piiErasedListener(AccountErasureApi erasure, JsonMapper json) {
         return new PiiErasedListener(erasure, json);
+    }
+
+    // TODO(deployment-profile): consumer này thuộc identity-admin (mục 3.1).
+    @Bean
+    PosShiftClosedListener posShiftClosedListener(SessionApi sessions, JsonMapper json) {
+        return new PosShiftClosedListener(sessions, json);
     }
 
     /**
@@ -291,9 +300,14 @@ public class IdentityBeans {
     }
 
     @Bean
-    TokenApi tokenApi(AccessTokenIssuerPort issuer, RefreshTokenStorePort store, SessionApi sessions,
-                      TenantApi tenants, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
-        return new TokenService(issuer, store, sessions, tenants, outbox, uow, clock);
+    TokenApi tokenApi(AccessTokenIssuerPort issuer, StaffClaimsPort staffClaims, RefreshTokenStorePort store,
+                      SessionApi sessions, TenantApi tenants, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new TokenService(issuer, staffClaims, store, sessions, tenants, outbox, uow, clock);
+    }
+
+    @Bean
+    StaffClaimsPort staffClaims(RbacApi rbac) {
+        return new RbacStaffClaimsAdapter(rbac);
     }
 
     // ---- credential

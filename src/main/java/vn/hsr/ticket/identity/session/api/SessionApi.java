@@ -29,4 +29,13 @@ public interface SessionApi {
 
     /** Thu hồi mọi phiên của người dùng (đổi mật khẩu, khoá tài khoản, nghi ngờ lộ token). */
     void revokeAll(UUID userId, String reason);
+
+    /**
+     * Thu hồi các phiên còn hiệu lực của người dùng trên một kênh, mở trước {@code openedBefore} (vd chốt ca POS: phiên
+     * của ca sau không bị ảnh hưởng khi sự kiện tới muộn hoặc bị gửi lại). Không đặt mốc theo người dùng, nên phiên kênh
+     * khác vẫn dùng được. Idempotent.
+     *
+     * @return số phiên bị thu hồi
+     */
+    int revokeChannel(UUID userId, String channel, Instant openedBefore, String reason);
 }

@@ -29,6 +29,8 @@ import vn.hsr.ticket.identity.token.domain.AccessTokenIssuerPort;
 import vn.hsr.ticket.identity.token.domain.RefreshData;
 import vn.hsr.ticket.identity.token.domain.RefreshRotation;
 import vn.hsr.ticket.identity.token.domain.RefreshTokenStorePort;
+import vn.hsr.ticket.identity.token.domain.StaffClaims;
+import vn.hsr.ticket.identity.token.domain.StaffClaimsPort;
 
 /** Cấp và xoay token: access JWT 15 phút, refresh opaque xoay vòng 30 ngày, phát hiện tái sử dụng. */
 public class TokenService implements TokenApi {
@@ -37,7 +39,10 @@ public class TokenService implements TokenApi {
     public static final Duration REFRESH_TTL = Duration.ofDays(30);
     public static final Duration GRACE = Duration.ofSeconds(10);
 
+    static final String STAFF_REALM = "STAFF";
+
     private final AccessTokenIssuerPort issuer;
+    private final StaffClaimsPort staffClaims;
     private final RefreshTokenStorePort refreshStore;
     private final SessionApi sessions;
     private final TenantApi tenants;
@@ -46,9 +51,11 @@ public class TokenService implements TokenApi {
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
-    public TokenService(AccessTokenIssuerPort issuer, RefreshTokenStorePort refreshStore, SessionApi sessions,
-                        TenantApi tenants, OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock) {
+    public TokenService(AccessTokenIssuerPort issuer, StaffClaimsPort staffClaims, RefreshTokenStorePort refreshStore,
+                        SessionApi sessions, TenantApi tenants, OutboxPort outbox, UnitOfWorkPort unitOfWork,
+                        Clock clock) {
         this.issuer = issuer;
+        this.staffClaims = staffClaims;
         this.refreshStore = refreshStore;
         this.sessions = sessions;
         this.tenants = tenants;
@@ -64,7 +71,7 @@ public class TokenService implements TokenApi {
         String refresh = newRefreshToken();
         refreshStore.create(sha256(refresh), new RefreshData(session.id(), session.userId(), session.tenantId(),
                 session.channel(), acr), refreshTtl(session));
-        return TokenPair.bearer(accessToken(session.id(), session.userId(), tenant.code(), tenant.issuer(),
+        return TokenPair.bearer(accessToken(session.id(), session.userId(), tenant,
                 session.channel(), acr, session.authMethods(), session.createdAt()), refresh,
                 ACCESS_TTL.toSeconds());
     }
@@ -91,7 +98,7 @@ public class TokenService implements TokenApi {
         });
         // Issuer lấy từ tenant hiện hành, không từ dữ liệu lưu cùng refresh token cách đây tới 30 ngày.
         TenantView tenant = tenants.requireById(data.tenantId());
-        return TokenPair.bearer(accessToken(session.id(), session.userId(), tenant.code(), tenant.issuer(),
+        return TokenPair.bearer(accessToken(session.id(), session.userId(), tenant,
                 data.channel(), data.acr(), session.authMethods(), session.createdAt()), newToken,
                 ACCESS_TTL.toSeconds());
     }
@@ -122,11 +129,16 @@ public class TokenService implements TokenApi {
         return untilSessionEnd.compareTo(REFRESH_TTL) < 0 ? untilSessionEnd : REFRESH_TTL;
     }
 
-    private String accessToken(UUID sid, UUID userId, String tenantCode, String issuerUrl, String channel, String acr,
+    /**
+     * Token nhân viên mang vai trò/quyền đọc lại từ rbac mỗi lần cấp và refresh: thu hồi hay gán vai trò có hiệu lực
+     * trong tối đa {@link #ACCESS_TTL}.
+     */
+    private String accessToken(UUID sid, UUID userId, TenantView tenant, String channel, String acr,
                                List<String> amr, Instant authTime) {
         Instant now = issuedAt(userId);
-        return issuer.issue(tenantCode, new AccessClaims(issuerUrl, userId, sid, channel, acr, amr, authTime, now,
-                now.plus(ACCESS_TTL), Ulid.toString(Ulid.next(clock))));
+        StaffClaims staff = STAFF_REALM.equals(tenant.realmType()) ? staffClaims.claimsFor(userId) : null;
+        return issuer.issue(tenant.code(), new AccessClaims(tenant.issuer(), userId, sid, channel, acr, amr, authTime,
+                now, now.plus(ACCESS_TTL), Ulid.toString(Ulid.next(clock)), staff));
     }
 
     /**

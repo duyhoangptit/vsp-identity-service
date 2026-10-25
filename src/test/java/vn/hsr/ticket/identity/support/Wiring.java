@@ -38,6 +38,7 @@ public final class Wiring {
     public final Fakes.MemoryMfaChallenges mfaChallenges = new Fakes.MemoryMfaChallenges();
     public final Fakes.MemoryDeviceTrust devices = new Fakes.MemoryDeviceTrust();
     public final Fakes.MemoryFederation federation = new Fakes.MemoryFederation();
+    public final Fakes.StaticStaffClaims staffClaims = new Fakes.StaticStaffClaims();
     public final CredentialService credentials;
     public final AccountService accounts;
     public final AccountErasureService erasure;
@@ -60,7 +61,8 @@ public final class Wiring {
         accounts = new AccountService(accountRepository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock,
                 consentCatalogCheck);
         otp = new OtpService(new Fakes.MemoryOtpStore(), sender, cipher, limiter, OtpPolicy.defaults(), clock);
-        tokens = new TokenService(issuer, new Fakes.MemoryRefreshStore(clock), sessions, tenants, outbox, uow, clock);
+        tokens = new TokenService(issuer, staffClaims, new Fakes.MemoryRefreshStore(clock), sessions, tenants, outbox,
+                uow, clock);
         credentials = new CredentialService(credentialRepository, hasher, throttle, uow, clock, 2);
         erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, outbox, uow, clock);
         auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);

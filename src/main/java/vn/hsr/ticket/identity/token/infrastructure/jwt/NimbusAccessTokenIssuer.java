@@ -10,7 +10,10 @@ import java.util.Date;
 import vn.hsr.ticket.identity.token.domain.AccessClaims;
 import vn.hsr.ticket.identity.token.domain.AccessTokenIssuerPort;
 
-/** Ký access token ES256. Claims theo mục 5.1: iss, sub, aud, jti, iat, exp, sid, chn, acr, amr, auth_time. */
+/**
+ * Ký access token ES256. Claims theo mục 5.1: iss, sub, aud, jti, iat, exp, sid, chn, acr, amr, auth_time; token nhân
+ * viên thêm roles, perms, attrs.
+ */
 public class NimbusAccessTokenIssuer implements AccessTokenIssuerPort {
 
     private final SigningKeyProvider keys;
@@ -23,7 +26,7 @@ public class NimbusAccessTokenIssuer implements AccessTokenIssuerPort {
     public String issue(String tenantCode, AccessClaims c) {
         try {
             var key = keys.activeKey(tenantCode);
-            JWTClaimsSet claims = new JWTClaimsSet.Builder()
+            JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
                     .issuer(c.issuer())
                     .subject(c.subject().toString())
                     .audience(AccessClaims.AUDIENCE)
@@ -34,8 +37,13 @@ public class NimbusAccessTokenIssuer implements AccessTokenIssuerPort {
                     .claim("chn", c.channel())
                     .claim("acr", c.acr())
                     .claim("amr", c.amr())
-                    .claim("auth_time", c.authTime().getEpochSecond())
-                    .build();
+                    .claim("auth_time", c.authTime().getEpochSecond());
+            if (c.staff() != null) {
+                builder.claim("roles", c.staff().roles())
+                        .claim("perms", c.staff().perms())
+                        .claim("attrs", c.staff().attrs());
+            }
+            JWTClaimsSet claims = builder.build();
             SignedJWT jwt = new SignedJWT(
                     new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).type(
                             com.nimbusds.jose.JOSEObjectType.JWT).build(), claims);

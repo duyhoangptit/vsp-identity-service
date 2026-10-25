@@ -87,6 +87,18 @@ public class SessionService implements SessionApi {
         });
     }
 
+    @Override
+    public int revokeChannel(UUID userId, String channel, Instant openedBefore, String reason) {
+        return unitOfWork.execute(() -> {
+            Instant now = clock.instant();
+            List<AuthSession> targets = repository.findActiveByUser(userId).stream()
+                    .filter(s -> s.isActive(now) && channel.equals(s.channel()) && !s.createdAt().isAfter(openedBefore))
+                    .toList();
+            targets.forEach(s -> revokeInternal(s, reason));
+            return targets.size();
+        });
+    }
+
     private void revokeInternal(AuthSession session, String reason) {
         Instant now = clock.instant();
         if (session.revokedAt() != null) {

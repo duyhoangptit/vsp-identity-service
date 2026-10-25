@@ -20,6 +20,8 @@ import vn.hsr.ticket.identity.account.domain.UserAccount;
 import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
 import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
+import vn.hsr.ticket.identity.token.domain.StaffClaims;
+import vn.hsr.ticket.identity.token.domain.StaffClaimsPort;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.auth.domain.MfaChallengeStorePort;
 import vn.hsr.ticket.identity.auth.domain.PendingMfa;
@@ -311,15 +313,16 @@ public final class Fakes {
 
     public static final class MemoryTenantRepository implements TenantRepository {
         private final Tenant customer = new Tenant(1, "CUSTOMER", RealmType.CUSTOMER, "https://id.test/customer", true);
+        private final Tenant staff = new Tenant(2, "STAFF", RealmType.STAFF, "https://id.test/staff", true);
 
         @Override
         public Optional<Tenant> findByCode(String code) {
-            return customer.code().equals(code) ? Optional.of(customer) : Optional.empty();
+            return java.util.stream.Stream.of(customer, staff).filter(t -> t.code().equals(code)).findFirst();
         }
 
         @Override
         public Optional<Tenant> findById(int id) {
-            return id == customer.id() ? Optional.of(customer) : Optional.empty();
+            return java.util.stream.Stream.of(customer, staff).filter(t -> t.id() == id).findFirst();
         }
     }
 
@@ -607,6 +610,18 @@ public final class Fakes {
                 linksByUser.clear();
                 linksByUser.putAll(copy);
             };
+        }
+    }
+
+    /** Claim nhân viên cố định theo người dùng; mặc định không có vai trò. */
+    public static final class StaticStaffClaims implements StaffClaimsPort {
+        public final Map<UUID, StaffClaims> byUser = new HashMap<>();
+        public int calls;
+
+        @Override
+        public StaffClaims claimsFor(UUID userId) {
+            calls++;
+            return byUser.getOrDefault(userId, new StaffClaims(List.of(), List.of(), Map.of()));
         }
     }
 }

@@ -146,4 +146,32 @@ class RbacServiceTest {
     void ma_tran_vai_tro_liet_ke_quyen() {
         assertThat(rbac.listRoles("CUSTOMER")).extracting(r -> r.code()).containsExactlyInAnyOrder("COUNTER", "SYSTEM_ADMIN");
     }
+
+    @Test
+    void authz_context_chi_gom_vai_tro_active_kem_pham_vi_tung_vai_tro_va_ban_gop() {
+        UUID user = user();
+        rbac.assign(new AssignRoleCommand("CUSTOMER", user, "COUNTER", Map.of("branchId", List.of("HNI", "DNG")), admin1));
+        // Vai trò nhạy cảm còn chờ duyệt: chưa được tính.
+        rbac.assign(new AssignRoleCommand("CUSTOMER", user, "SYSTEM_ADMIN", Map.of(), admin1));
+
+        var context = rbac.authzContext(user);
+
+        assertThat(context.userId()).isEqualTo(user);
+        assertThat(context.roles()).singleElement().satisfies(g -> {
+            assertThat(g.roleCode()).isEqualTo("COUNTER");
+            assertThat(g.permissions()).containsExactly("ticket.sell");
+            assertThat(g.scope()).containsEntry("branchId", List.of("DNG", "HNI"));
+        });
+        assertThat(context.permissions()).containsExactly("ticket.sell");
+        assertThat(context.attrs()).containsEntry("branchId", List.of("DNG", "HNI"));
+    }
+
+    @Test
+    void authz_context_cua_nguoi_khong_co_vai_tro_la_rong() {
+        var context = rbac.authzContext(UUID.randomUUID());
+
+        assertThat(context.roles()).isEmpty();
+        assertThat(context.permissions()).isEmpty();
+        assertThat(context.attrs()).isEmpty();
+    }
 }

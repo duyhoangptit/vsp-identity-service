@@ -78,5 +78,11 @@ identity:
     provider: ${IDENTITY_SMS_PROVIDER:log}   # log | kafka (gửi lệnh sang hệ thống notification)
   notification:
     source-service: identity_service         # TODO(notification-contract): chờ giá trị hệ thống vệ tinh chấp nhận
+  internal:
+    # CN chứng chỉ client được gọi từng API nội bộ (mTLS). Rỗng = chưa ai gọi được. TODO: chốt danh sách service.
+    contacts-callers: passenger
+    session-revoke-callers: ${IDENTITY_INTERNAL_SESSION_REVOKE_CALLERS:}
+    introspect-callers: ${IDENTITY_INTERNAL_INTROSPECT_CALLERS:}
+    authz-context-callers: ${IDENTITY_INTERNAL_AUTHZ_CONTEXT_CALLERS:}
   outbox:
     poll-ms: 500

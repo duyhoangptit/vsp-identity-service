@@ -64,8 +64,15 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
 @WebMvcTest(controllers = {AuthController.class, MySessionsController.class, JwksController.class,
         InternalContactsController.class, AdminRbacController.class, AdminAccountController.class,
         vn.hsr.ticket.identity.auth.infrastructure.web.MePasswordController.class,
-        vn.hsr.ticket.identity.staffbroker.infrastructure.web.StaffSsoController.class})
+        vn.hsr.ticket.identity.staffbroker.infrastructure.web.StaffSsoController.class,
+        vn.hsr.ticket.identity.session.infrastructure.web.InternalSessionsController.class,
+        vn.hsr.ticket.identity.rbac.infrastructure.web.InternalAuthzController.class,
+        vn.hsr.ticket.identity.shared.infrastructure.web.InternalTokenIntrospectionController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
+@org.springframework.test.context.TestPropertySource(properties = {
+        "identity.internal.session-revoke-callers=fraud",
+        "identity.internal.introspect-callers=api-gateway",
+        "identity.internal.authz-context-callers=booking,api-gateway"})
 class SecurityChainTest {
 
     static final String CUSTOMER_ISS = "http://localhost/t/ticket-customer";
@@ -501,5 +508,91 @@ class SecurityChainTest {
         mvc.perform(post("/backoffice/v1/auth/sso/backchannel-logout")
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED).content("logout_token=abc")).andExpect(status().isOk());
         verify(broker).backchannelLogout("abc");
+    }
+
+    // ---- /internal/v1/sessions/{sid}/revoke, /tokens/introspect, /users/{id}/authz-context (mTLS theo CN)
+
+    @Test
+    void thu_hoi_phien_noi_bo_cho_service_duoc_phep() throws Exception {
+        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").with(clientCert("CN=fraud")))
+                .andExpect(status().isNoContent());
+        verify(sessions).revoke(sid, "ADMIN");
+    }
+
+    @Test
+    void thu_hoi_phien_noi_bo_service_khac_hoac_token_nguoi_dung_bi_chan() throws Exception {
+        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").with(clientCert("CN=passenger")))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke")).andExpect(status().isUnauthorized());
+        verify(sessions, never()).revoke(any(), any());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions introspect(String token, String caller) throws Exception {
+        return mvc.perform(post("/internal/v1/tokens/introspect").with(clientCert("CN=" + caller))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"token\":\"" + token + "\"}"));
+    }
+
+    @Test
+    void introspect_token_hop_le_tra_active_va_claim() throws Exception {
+        introspect(valid(), "api-gateway").andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.sub").value(uid.toString()))
+                .andExpect(jsonPath("$.sid").value(sid.toString()))
+                .andExpect(jsonPath("$.iss").value(CUSTOMER_ISS))
+                .andExpect(jsonPath("$.exp").isNumber());
+    }
+
+    @Test
+    void introspect_token_het_han_thu_hoi_sai_khoa_hoac_rac_tra_active_false() throws Exception {
+        Instant now = Instant.now();
+        String expired = token("ticket-customer", CUSTOMER_ISS, "ticket-platform", now.minusSeconds(2000),
+                now.minusSeconds(1000), keys.activeKey("ticket-customer"));
+        String wrongKey = token("ticket-customer", CUSTOMER_ISS, "ticket-platform", now.minusSeconds(5),
+                now.plusSeconds(900), keys.activeKey("ticket-staff"));
+        String unknownIssuer = token("x", "http://localhost/t/khong-co", "ticket-platform", now.minusSeconds(5),
+                now.plusSeconds(900), keys.activeKey("ticket-customer"));
+        for (String t : new String[] {expired, wrongKey, unknownIssuer, "rac"}) {
+            introspect(t, "api-gateway").andExpect(status().isOk())
+                    .andExpect(jsonPath("$.active").value(false)).andExpect(jsonPath("$.sub").doesNotExist());
+        }
+        when(sessions.isTokenRevoked(any(), any(), any())).thenReturn(true);
+        introspect(valid(), "api-gateway").andExpect(jsonPath("$.active").value(false));
+    }
+
+    @Test
+    void introspect_redis_loi_tra_503_khong_tra_active() throws Exception {
+        when(sessions.isTokenRevoked(any(), any(), any())).thenThrow(new RedisConnectionFailureException("down"));
+        introspect(valid(), "api-gateway").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("IDN-5031"));
+    }
+
+    @Test
+    void introspect_service_khong_duoc_phep_bi_chan() throws Exception {
+        introspect(valid(), "passenger").andExpect(status().isForbidden());
+    }
+
+    @Test
+    void authz_context_cho_service_duoc_phep() throws Exception {
+        when(rbac.authzContext(uid)).thenReturn(new vn.hsr.ticket.identity.rbac.api.AuthzContextView(uid,
+                List.of(new vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant("COUNTER_AGENT",
+                        java.util.Set.of("booking.view"), java.util.Map.of("branchIds", List.of("HNI")))),
+                java.util.Set.of("booking.view"), java.util.Map.of("branchIds", List.of("HNI"))));
+
+        mvc.perform(get("/internal/v1/users/" + uid + "/authz-context").with(clientCert("CN=booking")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles[0].roleCode").value("COUNTER_AGENT"))
+                .andExpect(jsonPath("$.roles[0].scope.branchIds[0]").value("HNI"))
+                .andExpect(jsonPath("$.permissions[0]").value("booking.view"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+    }
+
+    @Test
+    void authz_context_service_khong_duoc_phep_bi_chan() throws Exception {
+        mvc.perform(get("/internal/v1/users/" + uid + "/authz-context").with(clientCert("CN=passenger")))
+                .andExpect(status().isForbidden());
+        verify(rbac, never()).authzContext(any());
     }
 }

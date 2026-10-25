@@ -1,10 +1,16 @@
 package vn.hsr.ticket.identity.rbac.application;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import vn.hsr.ticket.identity.account.api.AccountApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
@@ -12,10 +18,12 @@ import vn.hsr.ticket.identity.policy.api.TenantView;
 import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
 import vn.hsr.ticket.identity.rbac.api.AssignmentOutcome;
 import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
-import vn.hsr.ticket.identity.rbac.api.RoleView;
+import vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant;
+import vn.hsr.ticket.identity.rbac.api.AuthzContextView;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.rbac.api.RoleAssignedPayload;
 import vn.hsr.ticket.identity.rbac.api.RoleRevokedPayload;
+import vn.hsr.ticket.identity.rbac.api.RoleView;
 import vn.hsr.ticket.identity.rbac.domain.AssignmentStatus;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
 import vn.hsr.ticket.identity.rbac.domain.Role;
@@ -158,6 +166,43 @@ public class RbacService implements RbacApi {
             }
         }
         return permissions;
+    }
+
+    @Override
+    public AuthzContextView authzContext(UUID userId) {
+        List<RoleGrant> grants = new ArrayList<>();
+        Set<String> permissions = new TreeSet<>();
+        Map<String, Set<String>> attrs = new TreeMap<>();
+        for (UserRole userRole : repository.findActiveByUser(userId)) {
+            if (userRole.status() != AssignmentStatus.ACTIVE) {
+                continue;
+            }
+            Role role = roles.findById(userRole.roleId()).orElse(null);
+            if (role == null) {
+                continue;
+            }
+            Map<String, List<String>> scope = normalize(userRole.scope());
+            grants.add(new RoleGrant(role.code(), new TreeSet<>(role.permissions()), scope));
+            permissions.addAll(role.permissions());
+            scope.forEach((key, values) -> attrs.computeIfAbsent(key, k -> new TreeSet<>()).addAll(values));
+        }
+        grants.sort(Comparator.comparing(RoleGrant::roleCode));
+        Map<String, List<String>> merged = new TreeMap<>();
+        attrs.forEach((key, values) -> merged.put(key, List.copyOf(values)));
+        return new AuthzContextView(userId, List.copyOf(grants), permissions, merged);
+    }
+
+    /** Giá trị phạm vi trong jsonb có thể là mảng hoặc một giá trị đơn: luôn trả danh sách chuỗi. */
+    private static Map<String, List<String>> normalize(Map<String, Object> scope) {
+        Map<String, List<String>> result = new TreeMap<>();
+        scope.forEach((key, value) -> {
+            if (value instanceof Collection<?> many) {
+                result.put(key, many.stream().filter(Objects::nonNull).map(String::valueOf).sorted().toList());
+            } else if (value != null) {
+                result.put(key, List.of(String.valueOf(value)));
+            }
+        });
+        return result;
     }
 
     private void activate(UUID userId, Role role, Map<String, Object> scope, UUID approvedBy) {
