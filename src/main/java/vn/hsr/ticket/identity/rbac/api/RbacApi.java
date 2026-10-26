@@ -20,6 +20,25 @@ public interface RbacApi {
 
     void revoke(String tenantCode, UUID userId, String roleCode, UUID revokedBy);
 
+    /**
+     * Đồng bộ vai trò tự cấp theo group SSO: cấp vai trò {@code entitledRoleCodes} còn thiếu (nguồn SSO_GROUP, chỉ
+     * vai trò không nhạy cảm và không cần phạm vi) và thu hồi vai trò SSO_GROUP không còn được group cấp. Vai trò admin
+     * gán tay không bị đụng tới. Danh sách rỗng thu hồi mọi vai trò SSO_GROUP.
+     */
+    void syncGroupRoles(String tenantCode, UUID userId, Set<String> entitledRoleCodes);
+
+    /**
+     * Người dùng vừa xác thực MFA: chuyển các vai trò PENDING_MFA (đã duyệt bốn mắt) sang ACTIVE và phát
+     * {@code identity.role.assigned.v1}. Gọi trong transaction đăng nhập. @return số vai trò được kích hoạt
+     */
+    int activatePendingMfa(UUID userId);
+
+    /**
+     * Khoá các vai trò PENDING_MFA quá {@code deadline} kể từ lúc duyệt (policy {@code roles.mfaSetupDeadline}, mặc
+     * định 7 ngày) và phát {@code identity.role.revoked.v1}. @return số vai trò bị khoá
+     */
+    int lockExpiredPendingMfa(java.time.Duration deadline);
+
     /** Ma trận vai trò x permission của một realm. */
     List<RoleView> listRoles(String tenantCode);
 

@@ -1,9 +1,11 @@
 package vn.hsr.ticket.identity.rbac.application;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +27,7 @@ import vn.hsr.ticket.identity.rbac.api.RoleAssignedPayload;
 import vn.hsr.ticket.identity.rbac.api.RoleRevokedPayload;
 import vn.hsr.ticket.identity.rbac.api.RoleView;
 import vn.hsr.ticket.identity.rbac.domain.AssignmentStatus;
+import vn.hsr.ticket.identity.rbac.domain.GrantSource;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
 import vn.hsr.ticket.identity.rbac.domain.Role;
 import vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest;
@@ -39,8 +42,9 @@ import vn.hsr.ticket.identity.shared.port.OutboxPort;
 import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
 
 /**
- * Phân quyền RBAC + ABAC cho realm nhân viên. Vai trò nhạy cảm cần duyệt bốn mắt.
- * TODO(mfa-gate): vai trò nhạy cảm sau khi duyệt chuyển PENDING_MFA tới khi người được gán đăng ký MFA (CLAUDE.md mục 7).
+ * Phân quyền RBAC + ABAC cho realm nhân viên. Vai trò nhạy cảm cần duyệt bốn mắt, và chỉ có hiệu lực khi người được
+ * gán đã xác thực MFA: duyệt lúc người đó chưa có phiên MFA thì vào PENDING_MFA, lần đăng nhập MFA kế tiếp chuyển sang
+ * ACTIVE ({@link #activatePendingMfa}); quá hạn thì bị khoá ({@link #lockExpiredPendingMfa}, CLAUDE.md mục 7.4).
  */
 public class RbacService implements RbacApi {
 
@@ -99,6 +103,13 @@ public class RbacService implements RbacApi {
             request.approve(approverId, clock.instant());
             repository.save(request);
             Role role = roleById(request);
+            if (role.sensitive() && !hasMfaSession(request.userId())) {
+                UserRole pending = new UserRole(request.userId(), role.id(), request.scope(),
+                        AssignmentStatus.PENDING_APPROVAL, null, approverId, GrantSource.ADMIN, null);
+                pending.awaitMfa(clock.instant());
+                repository.save(pending);
+                return;
+            }
             activate(request.userId(), role, request.scope(), approverId);
         });
     }
@@ -169,6 +180,76 @@ public class RbacService implements RbacApi {
     }
 
     @Override
+    public int activatePendingMfa(UUID userId) {
+        return unitOfWork.execute(() -> {
+            List<UserRole> pending = repository.findByUserAndStatus(userId, AssignmentStatus.PENDING_MFA);
+            var now = clock.instant();
+            for (UserRole userRole : pending) {
+                Role role = roles.findById(userRole.roleId()).orElseThrow();
+                userRole.activate(now);
+                repository.save(userRole);
+                outbox.append(OutboxPort.OutboxMessage.of("UserRole", userId.toString(), Topics.ROLE_ASSIGNED,
+                        "RoleAssigned", new RoleAssignedPayload(userId, role.code(), userRole.scope(),
+                                userRole.grantedBy(), now)));
+            }
+            return pending.size();
+        });
+    }
+
+    @Override
+    public int lockExpiredPendingMfa(Duration deadline) {
+        return unitOfWork.execute(() -> {
+            var now = clock.instant();
+            List<UserRole> expired = repository.findByStatusBefore(AssignmentStatus.PENDING_MFA, now.minus(deadline));
+            for (UserRole userRole : expired) {
+                Role role = roles.findById(userRole.roleId()).orElseThrow();
+                userRole.lock();
+                repository.save(userRole);
+                outbox.append(OutboxPort.OutboxMessage.of("UserRole", userRole.userId().toString(),
+                        Topics.ROLE_REVOKED, "RoleRevoked",
+                        new RoleRevokedPayload(userRole.userId(), role.code(), null, now)));
+            }
+            return expired.size();
+        });
+    }
+
+    /** Có phiên còn hiệu lực đã xác thực MFA (nhân viên: mọi phiên SSO đều bắt buộc {@code amr=mfa}). */
+    private boolean hasMfaSession(UUID userId) {
+        return sessions.listActive(userId).stream().anyMatch(s -> s.authMethods().contains("mfa"));
+    }
+
+    @Override
+    public void syncGroupRoles(String tenantCode, UUID userId, Set<String> entitledRoleCodes) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        unitOfWork.run(() -> {
+            Map<Integer, UserRole> active = new HashMap<>();
+            repository.findActiveByUser(userId).stream().filter(r -> r.status() == AssignmentStatus.ACTIVE)
+                    .forEach(r -> active.put(r.roleId(), r));
+            Set<Integer> entitled = new HashSet<>();
+            for (String code : entitledRoleCodes) {
+                Role role = roles.findByCode(tenant.id(), code).orElse(null);
+                // Phòng thủ thêm ngoài truy vấn mapping: vai trò nhạy cảm hay cần phạm vi không bao giờ tự cấp.
+                if (role == null || role.sensitive() || !role.requiredScopeKeys().isEmpty()) {
+                    continue;
+                }
+                entitled.add(role.id());
+                if (!active.containsKey(role.id())) {
+                    activate(userId, role, Map.of(), null, GrantSource.SSO_GROUP);
+                }
+            }
+            for (UserRole userRole : active.values()) {
+                if (userRole.source() == GrantSource.SSO_GROUP && !entitled.contains(userRole.roleId())) {
+                    Role role = roles.findById(userRole.roleId()).orElseThrow();
+                    userRole.revoke();
+                    repository.save(userRole);
+                    outbox.append(OutboxPort.OutboxMessage.of("UserRole", userId.toString(), Topics.ROLE_REVOKED,
+                            "RoleRevoked", new RoleRevokedPayload(userId, role.code(), null, clock.instant())));
+                }
+            }
+        });
+    }
+
+    @Override
     public AuthzContextView authzContext(UUID userId) {
         List<RoleGrant> grants = new ArrayList<>();
         Set<String> permissions = new TreeSet<>();
@@ -206,8 +287,13 @@ public class RbacService implements RbacApi {
     }
 
     private void activate(UUID userId, Role role, Map<String, Object> scope, UUID approvedBy) {
+        activate(userId, role, scope, approvedBy, GrantSource.ADMIN);
+    }
+
+    private void activate(UUID userId, Role role, Map<String, Object> scope, UUID approvedBy, GrantSource source) {
         var now = clock.instant();
-        UserRole userRole = new UserRole(userId, role.id(), scope, AssignmentStatus.PENDING_APPROVAL, null);
+        UserRole userRole = new UserRole(userId, role.id(), scope, AssignmentStatus.PENDING_APPROVAL, null,
+                approvedBy, source, null);
         userRole.activate(now);
         repository.save(userRole);
         outbox.append(OutboxPort.OutboxMessage.of("UserRole", userId.toString(), Topics.ROLE_ASSIGNED,

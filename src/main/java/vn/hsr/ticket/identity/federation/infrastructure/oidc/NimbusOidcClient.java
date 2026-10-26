@@ -1,9 +1,8 @@
-package vn.hsr.ticket.identity.staffbroker.infrastructure.oidc;
+package vn.hsr.ticket.identity.federation.infrastructure.oidc;
 
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,18 +27,20 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
+import vn.hsr.ticket.identity.federation.api.OidcClientApi;
+import java.util.function.Function;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
-import vn.hsr.ticket.identity.staffbroker.domain.LogoutSubject;
-import vn.hsr.ticket.identity.staffbroker.domain.OidcClientPort;
-import vn.hsr.ticket.identity.staffbroker.domain.StaffIdentity;
 
 /**
- * OIDC authorization code + PKCE với authentik; xác thực client bằng client_secret_basic (authentik từ chối
- * client_secret_post với provider này khi đã thử thật). Discovery cache 10 phút, JWKS do Nimbus tự cache. Secret client lấy
- * từ cấu hình (TODO(vault): đọc theo {@code client_secret_ref}). Không ghi log token, code hay claim.
+ * OIDC authorization code + PKCE; xác thực client bằng client_secret_basic (authentik từ chối client_secret_post với
+ * provider này khi đã thử thật). Discovery cache 10 phút, JWKS do Nimbus tự cache. Secret client do {@code secrets} chọn
+ * theo IdP (TODO(vault): đọc theo {@code client_secret_ref}). Không ghi log token, code hay claim.
+ * <p>
+ * Decoder được cache theo IdP (issuer + client) với bộ kiểm cố định (issuer, aud); nonce khác nhau mỗi lần nên kiểm
+ * riêng sau khi giải mã, không gắn vào decoder dùng chung (tránh request song song ghi đè bộ kiểm của nhau).
  */
-public class NimbusOidcClient implements OidcClientPort {
+public class NimbusOidcClient implements OidcClientApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(NimbusOidcClient.class);
     private static final Duration DISCOVERY_TTL = Duration.ofMinutes(10);
@@ -51,32 +52,37 @@ public class NimbusOidcClient implements OidcClientPort {
     }
 
     private final RestClient http;
-    private final String clientSecret;
+    private final Function<IdpConfigView, String> secrets;
     private final ConcurrentHashMap<String, Discovery> discoveries = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, NimbusJwtDecoder> decoders = new ConcurrentHashMap<>();
 
-    public NimbusOidcClient(String clientSecret) {
+    /** @param secrets client secret của từng IdP (authentik, từng đối tác); rỗng/null thì đổi code bị IdP từ chối */
+    public NimbusOidcClient(Function<IdpConfigView, String> secrets) {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(3000);
         factory.setReadTimeout(5000);
         this.http = RestClient.builder().requestFactory(factory).build();
-        this.clientSecret = clientSecret;
+        this.secrets = secrets;
     }
 
     @Override
     public String authorizationUrl(IdpConfigView idp, String redirectUri, String state, String nonce,
-                                   String codeChallenge) {
+                                   String codeChallenge, boolean forceReauthentication) {
         Discovery d = discovery(idp);
-        return UriComponentsBuilder.fromUriString(d.authorizationEndpoint())
+        UriComponentsBuilder url = UriComponentsBuilder.fromUriString(d.authorizationEndpoint())
                 .queryParam("response_type", "code").queryParam("client_id", idp.clientId())
                 .queryParam("redirect_uri", redirectUri).queryParam("scope", String.join(" ", scopes(idp)))
                 .queryParam("state", state).queryParam("nonce", nonce).queryParam("code_challenge", codeChallenge)
-                .queryParam("code_challenge_method", "S256").build().encode().toUriString();
-    }//nDF-qctSULCkg_mafjWyEkRZSPmqEu4vepZfrDc7YtM
+                .queryParam("code_challenge_method", "S256");
+        if (forceReauthentication) {
+            url.queryParam("prompt", "login").queryParam("max_age", 0);
+        }
+        return url.build().encode().toUriString();
+    }
 
     @Override
-    public StaffIdentity exchange(IdpConfigView idp, String redirectUri, String code, String codeVerifier,
-                                  String expectedNonce) {
+    public OidcIdentity exchange(IdpConfigView idp, String redirectUri, String code, String codeVerifier,
+                                 String expectedNonce) {
         Discovery d = discovery(idp);
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "authorization_code");
@@ -86,7 +92,7 @@ public class NimbusOidcClient implements OidcClientPort {
         Map<String, Object> response;
         try {
             response = http.post().uri(URI.create(d.tokenEndpoint())).contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                    .headers(h -> h.setBasicAuth(formEncode(idp.clientId()), formEncode(clientSecret)))
+                    .headers(h -> h.setBasicAuth(formEncode(idp.clientId()), formEncode(secretOf(idp))))
                     .body(form).retrieve().body(JSON_MAP);
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().is4xxClientError()) {
@@ -103,11 +109,17 @@ public class NimbusOidcClient implements OidcClientPort {
             throw new DomainException(IdentityError.UNAUTHENTICATED);
         }
         Jwt jwt = decode(d, idp, raw, expectedNonce);
-        return identityOf(jwt, idp);
+        return new OidcIdentity(jwt.getIssuer() == null ? null : jwt.getIssuer().toString(), jwt.getSubject(),
+                jwt.getClaims());
+    }
+
+    private String secretOf(IdpConfigView idp) {
+        String secret = secrets.apply(idp);
+        return secret == null ? "" : secret;
     }
 
     @Override
-    public LogoutSubject verifyLogoutToken(IdpConfigView idp, String logoutToken) {
+    public OidcIdentity verifyLogoutToken(IdpConfigView idp, String logoutToken) {
         if (logoutToken == null || logoutToken.isBlank()) {
             throw new DomainException(IdentityError.UNAUTHENTICATED);
         }
@@ -118,7 +130,7 @@ public class NimbusOidcClient implements OidcClientPort {
                 || jwt.getSubject() == null) {
             throw new DomainException(IdentityError.UNAUTHENTICATED);
         }
-        return new LogoutSubject(d.issuer(), jwt.getSubject());
+        return new OidcIdentity(d.issuer(), jwt.getSubject(), Map.of());
     }
 
     /** RFC 6749 §2.3.1: id và secret được form-urlencode trước khi ghép Basic. */
@@ -127,40 +139,32 @@ public class NimbusOidcClient implements OidcClientPort {
     }
 
     private Jwt decode(Discovery d, IdpConfigView idp, String raw, String expectedNonce) {
-        OAuth2TokenValidator<Jwt> audience = token -> token.getAudience() != null
-                && token.getAudience().contains(idp.clientId())
-                ? OAuth2TokenValidatorResult.success()
-                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "aud", null));
-        OAuth2TokenValidator<Jwt> nonce = token -> expectedNonce == null
-                || expectedNonce.equals(token.getClaimAsString("nonce"))
-                ? OAuth2TokenValidatorResult.success()
-                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "nonce", null));
-        NimbusJwtDecoder decoder = decoders.computeIfAbsent(d.jwksUri(), uri -> NimbusJwtDecoder.withJwkSetUri(uri)
-                .jwsAlgorithm(SignatureAlgorithm.RS256).jwsAlgorithm(SignatureAlgorithm.ES256).build());
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(d.issuer()),
-                audience, nonce));
+        NimbusJwtDecoder decoder = decoders.computeIfAbsent(d.issuer() + "|" + d.jwksUri() + "|" + idp.clientId(),
+                k -> decoderFor(d, idp.clientId()));
+        Jwt jwt;
         try {
-            return decoder.decode(raw);
+            jwt = decoder.decode(raw);
         } catch (JwtException e) {
             LOG.warn("id_token/logout_token không hợp lệ: {}", e.getClass().getSimpleName());
             throw new DomainException(IdentityError.UNAUTHENTICATED);
         }
-    }
-
-    private StaffIdentity identityOf(Jwt jwt, IdpConfigView idp) {
-        Map<String, String> m = idp.attributeMapping();
-        return new StaffIdentity(jwt.getIssuer() == null ? null : jwt.getIssuer().toString(), jwt.getSubject(),
-                jwt.getClaimAsString(m.getOrDefault("displayName", "name")),
-                jwt.getClaimAsString(m.getOrDefault("employeeCode", "employee_code")),
-                jwt.getClaimAsString(m.getOrDefault("department", "department")),
-                strings(jwt.getClaim(m.getOrDefault("groups", "groups"))), strings(jwt.getClaim("amr")));
-    }
-
-    private static List<String> strings(Object claim) {
-        if (claim instanceof List<?> list) {
-            return list.stream().filter(String.class::isInstance).map(String.class::cast).toList();
+        if (expectedNonce != null && !expectedNonce.equals(jwt.getClaimAsString("nonce"))) {
+            LOG.warn("id_token sai nonce");
+            throw new DomainException(IdentityError.UNAUTHENTICATED);
         }
-        return List.of();
+        return jwt;
+    }
+
+    private static NimbusJwtDecoder decoderFor(Discovery d, String clientId) {
+        OAuth2TokenValidator<Jwt> audience = token -> token.getAudience() != null
+                && token.getAudience().contains(clientId)
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "aud", null));
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(d.jwksUri())
+                .jwsAlgorithm(SignatureAlgorithm.RS256).jwsAlgorithm(SignatureAlgorithm.ES256).build();
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(d.issuer()),
+                audience));
+        return decoder;
     }
 
     private static Set<String> scopes(IdpConfigView idp) {

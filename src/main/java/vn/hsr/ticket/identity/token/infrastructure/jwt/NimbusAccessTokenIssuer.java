@@ -38,6 +38,9 @@ public class NimbusAccessTokenIssuer implements AccessTokenIssuerPort {
                     .claim("acr", c.acr())
                     .claim("amr", c.amr())
                     .claim("auth_time", c.authTime().getEpochSecond());
+            if (c.scope() != null) {
+                builder.claim("scope", c.scope());
+            }
             if (c.staff() != null) {
                 builder.claim("roles", c.staff().roles())
                         .claim("perms", c.staff().perms())

@@ -34,6 +34,12 @@ public interface AccountApi {
      */
     AccountView createFederatedAccount(String tenantCode);
 
+    /** Tài khoản nhân viên tạo trước (PENDING), chưa đăng nhập được tới lần SSO đầu tiên. Gọi trong transaction. */
+    AccountView createProvisionedAccount(String tenantCode);
+
+    /** Lần SSO đầu gắn được danh tính IdP vào tài khoản tạo trước: PENDING sang ACTIVE. Gọi trong transaction. */
+    void activateProvisioned(UUID userId);
+
     /** Như {@link #identifierKey} nhưng theo tài khoản (SĐT chính), không cần giải mã SĐT. */
     String identifierKeyOf(UUID userId);
 

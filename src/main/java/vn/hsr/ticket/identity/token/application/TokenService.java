@@ -72,7 +72,7 @@ public class TokenService implements TokenApi {
         refreshStore.create(sha256(refresh), new RefreshData(session.id(), session.userId(), session.tenantId(),
                 session.channel(), acr), refreshTtl(session));
         return TokenPair.bearer(accessToken(session.id(), session.userId(), tenant,
-                session.channel(), acr, session.authMethods(), session.createdAt()), refresh,
+                session.channel(), acr, session.authMethods(), session.authenticatedAt(), session.scope()), refresh,
                 ACCESS_TTL.toSeconds());
     }
 
@@ -92,14 +92,14 @@ public class TokenService implements TokenApi {
             default -> { }
         }
         RefreshData data = rotation.data().orElseThrow();
-        SessionView session = sessions.findActive(data.sessionId()).orElseThrow(() -> {
+        SessionView session = sessions.resume(data.sessionId()).orElseThrow(() -> {
             refreshStore.delete(sha256(newToken));
             return new DomainException(IdentityError.SESSION_REVOKED);
         });
         // Issuer lấy từ tenant hiện hành, không từ dữ liệu lưu cùng refresh token cách đây tới 30 ngày.
         TenantView tenant = tenants.requireById(data.tenantId());
         return TokenPair.bearer(accessToken(session.id(), session.userId(), tenant,
-                data.channel(), data.acr(), session.authMethods(), session.createdAt()), newToken,
+                data.channel(), data.acr(), session.authMethods(), session.authenticatedAt(), session.scope()), newToken,
                 ACCESS_TTL.toSeconds());
     }
 
@@ -134,11 +134,11 @@ public class TokenService implements TokenApi {
      * trong tối đa {@link #ACCESS_TTL}.
      */
     private String accessToken(UUID sid, UUID userId, TenantView tenant, String channel, String acr,
-                               List<String> amr, Instant authTime) {
+                               List<String> amr, Instant authTime, String scope) {
         Instant now = issuedAt(userId);
         StaffClaims staff = STAFF_REALM.equals(tenant.realmType()) ? staffClaims.claimsFor(userId) : null;
         return issuer.issue(tenant.code(), new AccessClaims(tenant.issuer(), userId, sid, channel, acr, amr, authTime,
-                now, now.plus(ACCESS_TTL), Ulid.toString(Ulid.next(clock)), staff));
+                now, now.plus(ACCESS_TTL), Ulid.toString(Ulid.next(clock)), staff, scope));
     }
 
     /**

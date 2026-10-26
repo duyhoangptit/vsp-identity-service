@@ -10,8 +10,26 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * topic Kafka và trường env của lệnh notification.
  */
 @ConfigurationProperties(prefix = "identity")
-public record IdentityProperties(String env, Pii pii, Jwt jwt, Otp otp, Sms sms, Notification notification,
+public record IdentityProperties(String env, Social social, Partner partner, Pii pii, Jwt jwt, Otp otp, Sms sms, Notification notification,
                                  Passenger passenger) {
+
+    /**
+     * Đăng nhập mạng xã hội trên app. {@code clientIds}: client id của app (Android, iOS, web) được chấp nhận trong
+     * {@code aud} của id_token (Apple: bundle id / services id); rỗng thì provider tắt (exchange trả 503).
+     * {@code jwksUri} để trống thì dùng địa chỉ công khai của provider.
+     */
+    public record Social(SocialProvider google, SocialProvider apple) {
+    }
+
+    public record SocialProvider(List<String> clientIds, String jwksUri) {
+    }
+
+    /**
+     * Webview đối tác (OIDC). {@code redirectUri}: trang SPA nhận code (phải khai ở IdP của đối tác);
+     * {@code clientSecrets}: secret theo mã kênh (MOMO, GPBANK). TODO(vault): đọc theo {@code client_secret_ref}.
+     */
+    public record Partner(String redirectUri, java.util.Map<String, String> clientSecrets) {
+    }
 
     /** Khoá PII: AES-256 (32 byte) và khoá HMAC cho blind index, mã hoá base64. */
     public record Pii(String encryptionKeyBase64, int keyVersion, String blindIndexKeyBase64) {

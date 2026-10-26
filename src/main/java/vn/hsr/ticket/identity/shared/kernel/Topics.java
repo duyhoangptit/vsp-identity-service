@@ -16,6 +16,7 @@ public final class Topics {
     public static final String CREDENTIAL_CHANGED = "identity.credential.changed.v1";
     public static final String USER_DISABLED = "identity.user.disabled.v1";
     public static final String USER_ERASED = "identity.user.erased.v1";
+    public static final String USER_PROVISIONED = "identity.user.provisioned.v1";
     public static final String CONTACT_CHANGED = "identity.user.contact_changed.v1";
     /** Passenger phát khi xoá dữ liệu cá nhân theo NĐ13; identity nghe để ẩn danh hoá tài khoản. */
     public static final String PASSENGER_PII_ERASED = "passenger.pii.erased.v1";

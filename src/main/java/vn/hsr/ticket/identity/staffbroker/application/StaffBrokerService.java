@@ -4,13 +4,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import vn.hsr.ticket.identity.account.api.AccountApi;
@@ -20,7 +17,6 @@ import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.policy.api.TenantView;
-import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.session.api.OpenSessionCommand;
 import vn.hsr.ticket.identity.session.api.SessionApi;
@@ -38,6 +34,7 @@ import vn.hsr.ticket.identity.staffbroker.domain.OidcClientPort;
 import vn.hsr.ticket.identity.staffbroker.domain.SsoState;
 import vn.hsr.ticket.identity.staffbroker.domain.SsoStorePort;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffIdentity;
+import vn.hsr.ticket.identity.staffbroker.domain.StaffNames;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfile;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfileRepository;
 import vn.hsr.ticket.identity.token.api.TokenApi;
@@ -56,6 +53,8 @@ public class StaffBrokerService implements StaffBrokerApi {
     static final Duration STAFF_SESSION = Duration.ofHours(8);
     static final Duration STATE_TTL = Duration.ofMinutes(10);
     static final Duration CODE_TTL = Duration.ofSeconds(60);
+    /** Lệch đồng hồ cho phép giữa identity-service và IdP khi so {@code auth_time}. */
+    static final Duration STEP_UP_CLOCK_SKEW = Duration.ofSeconds(60);
     static final Set<String> CHANNELS = Set.of("BO", "POS");
 
     private final String staffTenant;
@@ -110,7 +109,24 @@ public class StaffBrokerService implements StaffBrokerApi {
         String nonce = randomToken();
         String verifier = randomToken();
         store.putState(state, new SsoState(nonce, verifier, ch), STATE_TTL);
-        return oidc.authorizationUrl(idp, redirectUri, state, nonce, challengeOf(verifier));
+        return oidc.authorizationUrl(idp, redirectUri, state, nonce, challengeOf(verifier), false);
+    }
+
+    @Override
+    public String beginStepUp(UUID sessionId, UUID userId) {
+        SessionView session = sessions.findActive(sessionId)
+                .orElseThrow(() -> new DomainException(IdentityError.SESSION_REVOKED));
+        TenantView tenant = tenants.requireByCode(staffTenant);
+        if (!session.userId().equals(userId) || session.tenantId() != tenant.id()) {
+            throw new DomainException(IdentityError.FORBIDDEN);
+        }
+        IdpConfigView idp = idp();
+        String state = randomToken();
+        String nonce = randomToken();
+        String verifier = randomToken();
+        store.putState(state, new SsoState(nonce, verifier, session.channel(), sessionId, userId, clock.instant()),
+                STATE_TTL);
+        return oidc.authorizationUrl(idp, redirectUri, state, nonce, challengeOf(verifier), true);
     }
 
     @Override
@@ -125,15 +141,20 @@ public class StaffBrokerService implements StaffBrokerApi {
             throw new DomainException(IdentityError.FORBIDDEN, "Tài khoản chưa xác thực nhiều lớp (MFA) ở IdP");
         }
         TenantView tenant = tenants.requireByCode(staffTenant);
+        if (pending.stepUp()) {
+            return completeStepUp(pending, identity, tenant);
+        }
         UUID sessionId = unitOfWork.execute(() -> {
             UUID userId = federation.findUser(staffTenant, PROVIDER, identity.issuer(), identity.subject())
-                    .orElseGet(() -> provision(identity));
+                    .orElseGet(() -> linkOrProvision(identity));
             AccountView account = accounts.findById(userId).orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
             if (!account.active()) {
                 throw new DomainException(IdentityError.ACCOUNT_LOCKED);
             }
             syncProfile(userId, identity);
             grantGroupRoles(tenant, userId, identity);
+            // Đăng nhập này đã qua MFA ở IdP (kiểm amr ở trên): vai trò nhạy cảm đang chờ MFA có hiệu lực từ đây.
+            rbac.activatePendingMfa(userId);
             SessionView session = sessions.open(new OpenSessionCommand(userId, tenant.id(), pending.channel(), null,
                     List.of("fed", "mfa"), 2, STAFF_SESSION));
             accounts.recordLogin(userId);
@@ -142,6 +163,34 @@ public class StaffBrokerService implements StaffBrokerApi {
                     "LoginSucceeded", new LoginSucceededPayload(userId, session.id(), tenant.code(),
                             pending.channel(), "sso", null, clock.instant())));
             return session.id();
+        });
+        String ssoCode = randomToken();
+        store.putCode(ssoCode, sessionId, CODE_TTL);
+        return ssoCode;
+    }
+
+    /**
+     * IdP phải xác thực sau lúc bắt đầu step-up ({@code auth_time}; IdP bỏ qua {@code prompt=login} thì từ chối) và
+     * đúng người của phiên. Không đồng bộ hồ sơ hay vai trò, không mở phiên: chỉ đẩy {@code auth_time} của phiên lên.
+     */
+    private String completeStepUp(SsoState pending, StaffIdentity identity, TenantView tenant) {
+        if (identity.authTime() == null
+                || identity.authTime().isBefore(pending.startedAt().minus(STEP_UP_CLOCK_SKEW))) {
+            throw new DomainException(IdentityError.FORBIDDEN, "IdP không xác thực lại, hãy thử lại");
+        }
+        UUID userId = federation.findUser(staffTenant, PROVIDER, identity.issuer(), identity.subject())
+                .orElseThrow(() -> new DomainException(IdentityError.FORBIDDEN));
+        if (!userId.equals(pending.stepUpUserId())) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Tài khoản xác thực lại khác tài khoản đang đăng nhập");
+        }
+        UUID sessionId = pending.stepUpSessionId();
+        unitOfWork.run(() -> {
+            if (!sessions.reauthenticate(sessionId)) {
+                throw new DomainException(IdentityError.SESSION_REVOKED);
+            }
+            outbox.append(OutboxPort.OutboxMessage.of("AuthSession", sessionId.toString(), Topics.LOGIN_SUCCEEDED,
+                    "LoginSucceeded", new LoginSucceededPayload(userId, sessionId, tenant.code(), pending.channel(),
+                            "sso-step-up", null, clock.instant())));
         });
         String ssoCode = randomToken();
         store.putCode(ssoCode, sessionId, CODE_TTL);
@@ -166,6 +215,29 @@ public class StaffBrokerService implements StaffBrokerApi {
                 .ifPresent(userId -> sessions.revokeAll(userId, "LOGOUT_ALL"));
     }
 
+    /**
+     * Lần SSO đầu của danh tính IdP này: mã nhân viên khớp tài khoản admin tạo trước thì gắn vào tài khoản đó và kích
+     * hoạt (giữ vai trò đã gán trước); mã đã thuộc tài khoản gắn với danh tính SSO khác thì từ chối (để admin xử lý,
+     * không tự gộp tài khoản); không có thì tạo mới (JIT).
+     */
+    private UUID linkOrProvision(StaffIdentity identity) {
+        String code = StaffNames.employeeCode(identity.employeeCode());
+        if (code != null) {
+            var existing = profiles.findUserIdByEmployeeCode(code);
+            if (existing.isPresent()) {
+                UUID userId = existing.get();
+                if (federation.isLinked(userId, PROVIDER)) {
+                    throw new DomainException(IdentityError.FORBIDDEN,
+                            "Mã nhân viên đã gắn với tài khoản SSO khác, liên hệ quản trị");
+                }
+                federation.link(staffTenant, userId, PROVIDER, identity.issuer(), identity.subject());
+                accounts.activateProvisioned(userId);
+                return userId;
+            }
+        }
+        return provision(identity);
+    }
+
     private UUID provision(StaffIdentity identity) {
         AccountView account = accounts.createFederatedAccount(staffTenant);
         federation.link(staffTenant, account.id(), PROVIDER, identity.issuer(), identity.subject());
@@ -176,22 +248,19 @@ public class StaffBrokerService implements StaffBrokerApi {
         String name = identity.displayName() == null || identity.displayName().isBlank()
                 ? identity.subject() : identity.displayName();
         PiiCipherPort.EncryptedValue enc = cipher.encrypt(name);
-        profiles.upsert(new StaffProfile(userId, identity.employeeCode(), enc.ciphertext(), searchForm(name),
-                enc.keyVersion(), identity.department()));
+        profiles.upsert(new StaffProfile(userId, StaffNames.employeeCode(identity.employeeCode()), enc.ciphertext(),
+                StaffNames.searchForm(name), enc.keyVersion(), identity.department()));
     }
 
-    /** Chỉ cấp vai trò chưa có, để không phát lại {@code identity.role.assigned.v1} mỗi lần đăng nhập. */
+    /**
+     * Đồng bộ vai trò theo group mỗi lần SSO: cấp vai trò còn thiếu, thu hồi vai trò group đã cấp mà nhân viên không
+     * còn ở group đó. IdP không trả group nào thì thu hồi hết vai trò group (an toàn về phía ít quyền hơn). Chỉ phát
+     * {@code identity.role.assigned/revoked.v1} khi có thay đổi.
+     */
     private void grantGroupRoles(TenantView tenant, UUID userId, StaffIdentity identity) {
-        if (identity.groups() == null || identity.groups().isEmpty()) {
-            return;
-        }
-        Set<String> wanted = groupMappings.autoGrantRoleCodes(tenant.id(), identity.groups());
-        Set<String> have = rbac.activeRoleCodes(userId);
-        for (String roleCode : wanted) {
-            if (!have.contains(roleCode)) {
-                rbac.assign(new AssignRoleCommand(staffTenant, userId, roleCode, Map.of(), userId));
-            }
-        }
+        Set<String> wanted = identity.groups() == null || identity.groups().isEmpty()
+                ? Set.of() : groupMappings.autoGrantRoleCodes(tenant.id(), identity.groups());
+        rbac.syncGroupRoles(staffTenant, userId, wanted);
     }
 
     private IdpConfigView idp() {
@@ -212,12 +281,5 @@ public class StaffBrokerService implements StaffBrokerApi {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    /** Chữ thường, bỏ dấu, để tìm kiếm ở màn quản trị. */
-    static String searchForm(String name) {
-        String folded = Normalizer.normalize(name, Normalizer.Form.NFD).replaceAll("\\p{M}", "")
-                .replace('đ', 'd').replace('Đ', 'D').toLowerCase(Locale.ROOT).trim();
-        return folded.length() > 150 ? folded.substring(0, 150) : folded;
     }
 }

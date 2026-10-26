@@ -13,6 +13,7 @@ import vn.hsr.ticket.identity.mfa.domain.OtpChannels;
 import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.session.application.SessionService;
+import vn.hsr.ticket.identity.session.domain.SessionPolicy;
 import vn.hsr.ticket.identity.token.application.TokenService;
 
 /** Lắp toàn bộ module bằng bản giả, không cần Spring. */
@@ -60,7 +61,8 @@ public final class Wiring {
         var cipher = new Fakes.HmacCipher();
         var limiter = new Fakes.CountingRateLimiter();
         var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));
-        sessions = new SessionService(sessionRepository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL);
+        sessions = new SessionService(sessionRepository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL,
+                tenantId -> tenantId == 2 ? new SessionPolicy(3, Duration.ofMinutes(30)) : new SessionPolicy(5, null));
         accounts = new AccountService(accountRepository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock,
                 consentCatalogCheck);
         otp = new OtpService(new Fakes.MemoryOtpStore(), sender, cipher, limiter, OtpPolicy.defaults(),

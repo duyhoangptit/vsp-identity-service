@@ -79,4 +79,15 @@ class NimbusAccessTokenIssuerTest {
         assertThat(customer.getClaim("perms")).isNull();
         assertThat(customer.getClaim("attrs")).isNull();
     }
+
+    @Test
+    void phien_han_che_co_claim_scope_phien_thuong_thi_khong() throws Exception {
+        Instant now = Instant.ofEpochSecond(1_800_000_100L);
+        var limited = SignedJWT.parse(issuer.issue("ticket-customer", new AccessClaims(
+                "https://id.test/t/ticket-customer", userId, sessionId, "MOMO", "1", List.of("fed"), now, now,
+                now.plusSeconds(900), "jti-3", null, "booking:self"))).getJWTClaimsSet();
+
+        assertThat(limited.getStringClaim("scope")).isEqualTo("booking:self");
+        assertThat(issue().getJWTClaimsSet().getClaim("scope")).isNull();
+    }
 }

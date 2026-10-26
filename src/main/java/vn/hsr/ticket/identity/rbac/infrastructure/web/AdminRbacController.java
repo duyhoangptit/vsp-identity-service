@@ -48,7 +48,7 @@ public class AdminRbacController {
     @PutMapping("/users/{id}/roles")
     public AssignmentResponse assign(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                                      @Valid @RequestBody AssignBody body) {
-        UUID caller = guard.require(jwt, AdminPermissionGuard.USER_MANAGE);
+        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
         AssignmentOutcome outcome = rbac.assign(
                 new AssignRoleCommand(staffTenant, userId, body.roleCode(), body.scope(), caller));
         return new AssignmentResponse(outcome.active(), outcome.pendingRequestId());
@@ -58,7 +58,7 @@ public class AdminRbacController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revoke(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                        @PathVariable("roleCode") String roleCode) {
-        UUID caller = guard.require(jwt, AdminPermissionGuard.USER_MANAGE);
+        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
         rbac.revoke(staffTenant, userId, roleCode, caller);
     }
 
@@ -90,13 +90,13 @@ public class AdminRbacController {
     @PostMapping("/role-assignments/{id}/approve")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void approve(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID requestId) {
-        rbac.approve(requestId, guard.require(jwt, AdminPermissionGuard.ROLE_APPROVE));
+        rbac.approve(requestId, guard.requireRecent(jwt, AdminPermissionGuard.ROLE_APPROVE));
     }
 
     @PostMapping("/role-assignments/{id}/reject")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reject(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID requestId) {
-        rbac.reject(requestId, guard.require(jwt, AdminPermissionGuard.ROLE_APPROVE));
+        rbac.reject(requestId, guard.requireRecent(jwt, AdminPermissionGuard.ROLE_APPROVE));
     }
 
     public record AssignBody(@NotBlank String roleCode, Map<String, Object> scope) {

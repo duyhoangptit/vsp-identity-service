@@ -163,6 +163,21 @@ public class AccountService implements AccountApi {
     }
 
     @Override
+    public AccountView createProvisionedAccount(String tenantCode) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        return toView(repository.save(UserAccount.provisionStaff(Ulid.next(clock), tenant.id(), clock.instant())));
+    }
+
+    @Override
+    public void activateProvisioned(UUID userId) {
+        UserAccount account = repository.findById(userId)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+        if (account.activateProvisioned()) {
+            repository.save(account);
+        }
+    }
+
+    @Override
     public String identifierKeyOf(UUID userId) {
         UserAccount account = repository.findById(userId)
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));

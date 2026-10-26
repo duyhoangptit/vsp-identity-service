@@ -8,6 +8,9 @@ public interface FederationApi {
 
     Optional<IdpConfigView> idpConfig(String tenantCode, String providerCode);
 
+    /** Cấu hình OIDC đang bật của đối tác {@code channelCode} (dòng {@code PARTNER_OIDC}). */
+    Optional<IdpConfigView> partnerIdpConfig(String tenantCode, String channelCode);
+
     Optional<UUID> findUser(String tenantCode, String providerCode, String issuer, String subject);
 
     /** Liên kết {@code subject} của IdP với tài khoản. Gọi trong transaction của use case. */
@@ -17,4 +20,7 @@ public interface FederationApi {
 
     /** Gỡ mọi liên kết IdP của người dùng (xoá dữ liệu theo NĐ13). Idempotent. Gọi trong transaction của use case. */
     void unlinkAll(UUID userId);
+
+    /** Tài khoản đã gắn với một danh tính của IdP {@code providerCode} chưa. */
+    boolean isLinked(UUID userId, String providerCode);
 }

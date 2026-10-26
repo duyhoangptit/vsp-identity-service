@@ -8,6 +8,8 @@ public interface FederationRepository {
 
     Optional<IdpConfigView> findIdp(int tenantId, String providerCode);
 
+    Optional<IdpConfigView> findPartnerIdp(int tenantId, String channelCode);
+
     Optional<UUID> findUser(int tenantId, String providerCode, String issuer, String subject);
 
     void link(int tenantId, UUID userId, String providerCode, String issuer, String subject);
@@ -15,4 +17,6 @@ public interface FederationRepository {
     void touch(int tenantId, String providerCode, String issuer, String subject);
 
     void unlinkAll(UUID userId);
+
+    boolean isLinked(UUID userId, String providerCode);
 }

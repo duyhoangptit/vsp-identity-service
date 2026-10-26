@@ -1,4 +1,4 @@
-package vn.hsr.ticket.identity.staffbroker;
+package vn.hsr.ticket.identity.federation.infrastructure.oidc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
-import vn.hsr.ticket.identity.staffbroker.infrastructure.oidc.NimbusOidcClient;
 
 /** Chạy IdP giả bằng HttpServer của JDK, ký id_token RSA thật để kiểm chữ ký, iss, aud, nonce và hạn. */
 class NimbusOidcClientTest {
@@ -38,7 +37,7 @@ class NimbusOidcClientTest {
     private RSAKey signingKey;
     private volatile String idTokenToReturn;
     private IdpConfigView idp;
-    private final NimbusOidcClient client = new NimbusOidcClient("secret");
+    private final NimbusOidcClient client = new NimbusOidcClient(idp -> "secret");
 
     @BeforeEach
     void start() throws Exception {
@@ -101,10 +100,9 @@ class NimbusOidcClientTest {
 
         assertThat(identity.subject()).isEqualTo("sub-1");
         assertThat(identity.issuer()).isEqualTo(issuer);
-        assertThat(identity.displayName()).isEqualTo("Nguyễn Văn A");
-        assertThat(identity.employeeCode()).isEqualTo("NV001");
-        assertThat(identity.groups()).containsExactly("ops-view");
-        assertThat(identity.amr()).contains("mfa");
+        assertThat(identity.claims()).containsEntry("name", "Nguyễn Văn A").containsEntry("employee_code", "NV001")
+                .containsEntry("groups", List.of("ops-view"));
+        assertThat(identity.claims()).containsEntry("amr", List.of("pwd", "mfa"));
     }
 
     @Test
@@ -142,10 +140,28 @@ class NimbusOidcClientTest {
 
     @Test
     void url_uy_quyen_co_pkce_s256_state_va_nonce() {
-        String url = client.authorizationUrl(idp, "http://cb/callback", "st", "no", "chal");
+        String url = client.authorizationUrl(idp, "http://cb/callback", "st", "no", "chal", false);
 
         assertThat(url).startsWith(issuer + "authorize?").contains("response_type=code", "client_id=" + CLIENT_ID,
-                "code_challenge=chal", "code_challenge_method=S256", "state=st", "nonce=no", "scope=openid%20profile%20groups");
+                "code_challenge=chal", "code_challenge_method=S256", "state=st", "nonce=no", "scope=openid%20profile%20groups")
+                .doesNotContain("prompt=", "max_age=");
+    }
+
+    @Test
+    void url_step_up_buoc_idp_xac_thuc_lai() {
+        String url = client.authorizationUrl(idp, "http://cb/callback", "st", "no", "chal", true);
+
+        assertThat(url).contains("prompt=login", "max_age=0", "code_challenge=chal", "state=st");
+    }
+
+    @Test
+    void doc_auth_time_cua_id_token() throws Exception {
+        var claims = new java.util.HashMap<String, Object>(profile());
+        claims.put("auth_time", 1_800_000_000L);
+        idTokenToReturn = token(signingKey, CLIENT_ID, NONCE, Instant.now().plusSeconds(300), claims);
+
+        assertThat(client.exchange(idp, "http://cb", "code", "verifier", NONCE).claims().get("auth_time"))
+                .isEqualTo(1_800_000_000L);
     }
 
     @Test
@@ -168,5 +184,16 @@ class NimbusOidcClientTest {
                 .satisfies(NimbusOidcClientTest::assertUnauthenticated);
         assertThatThrownBy(() -> client.verifyLogoutToken(idp, withNonce))
                 .satisfies(NimbusOidcClientTest::assertUnauthenticated);
+    }
+
+    @Test
+    void nonce_kiem_rieng_tung_lan_khong_dinh_vao_decoder_dung_chung() throws Exception {
+        idTokenToReturn = token(signingKey, CLIENT_ID, NONCE, Instant.now().plusSeconds(300), profile());
+        client.exchange(idp, "http://cb", "code", "verifier", NONCE);
+
+        // Decoder đã được cache sau lần trên; lần sau với nonce khác vẫn phải bị kiểm.
+        assertThatThrownBy(() -> client.exchange(idp, "http://cb", "code", "verifier", "nonce-khac"))
+                .satisfies(NimbusOidcClientTest::assertUnauthenticated);
+        assertThat(client.exchange(idp, "http://cb", "code", "verifier", NONCE).subject()).isEqualTo("sub-1");
     }
 }

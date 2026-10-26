@@ -12,6 +12,18 @@ public interface SessionApi {
     /** @return phiên còn hiệu lực, rỗng nếu đã thu hồi hoặc hết hạn. */
     Optional<SessionView> findActive(UUID sessionId);
 
+    /**
+     * Như {@link #findActive} nhưng dùng khi phiên được làm mới (refresh): phiên của realm có giới hạn idle mà không
+     * được dùng quá hạn thì bị thu hồi (lý do EXPIRED) và trả rỗng; còn hạn thì ghi nhận lần dùng này.
+     */
+    Optional<SessionView> resume(UUID sessionId);
+
+    /**
+     * Người dùng vừa xác thực lại (step-up): token cấp sau đó mang {@code auth_time} mới.
+     * @return {@code false} nếu phiên đã thu hồi, hết hạn hoặc nằm trong denylist
+     */
+    boolean reauthenticate(UUID sessionId);
+
     /** Thu hồi một phiên, đưa vào denylist và phát {@code identity.session.revoked.v1}. Idempotent. */
     void revoke(UUID sessionId, String reason);
 

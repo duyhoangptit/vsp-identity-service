@@ -6,6 +6,18 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisPartnerFlowStore;
+import vn.hsr.ticket.identity.auth.domain.PartnerFlowStorePort;
+import vn.hsr.ticket.identity.auth.application.PartnerLoginService;
+import vn.hsr.ticket.identity.auth.api.PartnerLoginApi;
+import java.util.Set;
+import java.util.Map;
+import vn.hsr.ticket.identity.auth.infrastructure.social.NimbusSocialTokenVerifier;
+import vn.hsr.ticket.identity.auth.infrastructure.redis.RedisSocialFlowStore;
+import vn.hsr.ticket.identity.auth.domain.SocialTokenVerifierPort;
+import vn.hsr.ticket.identity.auth.domain.SocialFlowStorePort;
+import vn.hsr.ticket.identity.auth.application.SocialLoginService;
+import vn.hsr.ticket.identity.auth.api.SocialLoginApi;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.beans.factory.annotation.Value;
@@ -53,6 +65,7 @@ import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.policy.domain.TenantRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantRepository;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
+import vn.hsr.ticket.identity.rbac.infrastructure.scheduling.PendingMfaLockJob;
 import vn.hsr.ticket.identity.rbac.application.RbacService;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
 import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
@@ -68,8 +81,12 @@ import vn.hsr.ticket.identity.staffbroker.application.StaffBrokerService;
 import vn.hsr.ticket.identity.staffbroker.domain.GroupRoleMappingRepository;
 import vn.hsr.ticket.identity.staffbroker.domain.OidcClientPort;
 import vn.hsr.ticket.identity.staffbroker.domain.SsoStorePort;
+import vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi;
+import vn.hsr.ticket.identity.staffbroker.application.StaffDirectoryService;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfileRepository;
-import vn.hsr.ticket.identity.staffbroker.infrastructure.oidc.NimbusOidcClient;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.oidc.FederatedOidcClient;
+import vn.hsr.ticket.identity.federation.api.OidcClientApi;
+import vn.hsr.ticket.identity.federation.infrastructure.oidc.NimbusOidcClient;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcGroupRoleMappingRepository;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcStaffProfileRepository;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.redis.RedisSsoStore;
@@ -88,6 +105,8 @@ import vn.hsr.ticket.identity.credential.infrastructure.security.Argon2PasswordH
 import vn.hsr.ticket.identity.session.api.SessionApi;
 import vn.hsr.ticket.identity.session.application.SessionService;
 import vn.hsr.ticket.identity.session.domain.SessionDenylistPort;
+import vn.hsr.ticket.identity.session.domain.SessionPolicyPort;
+import vn.hsr.ticket.identity.session.infrastructure.policy.RealmSessionPolicyAdapter;
 import vn.hsr.ticket.identity.session.domain.SessionRepository;
 import vn.hsr.ticket.identity.session.infrastructure.persistence.JdbcSessionRepository;
 import vn.hsr.ticket.identity.session.infrastructure.redis.RedisSessionDenylist;
@@ -284,8 +303,13 @@ public class IdentityBeans {
 
     @Bean
     SessionApi sessionApi(SessionRepository repository, SessionDenylistPort denylist, OutboxPort outbox,
-                          UnitOfWorkPort uow, Clock clock) {
-        return new SessionService(repository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL);
+                          UnitOfWorkPort uow, Clock clock, SessionPolicyPort policies) {
+        return new SessionService(repository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL, policies);
+    }
+
+    @Bean
+    SessionPolicyPort sessionPolicies(TenantApi tenants) {
+        return new RealmSessionPolicyAdapter(tenants);
     }
 
     // ---- token
@@ -310,6 +334,12 @@ public class IdentityBeans {
     TokenApi tokenApi(AccessTokenIssuerPort issuer, StaffClaimsPort staffClaims, RefreshTokenStorePort store,
                       SessionApi sessions, TenantApi tenants, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
         return new TokenService(issuer, staffClaims, store, sessions, tenants, outbox, uow, clock);
+    }
+
+    // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
+    @Bean
+    PendingMfaLockJob pendingMfaLockJob(RbacApi rbac) {
+        return new PendingMfaLockJob(rbac);
     }
 
     @Bean
@@ -400,8 +430,20 @@ public class IdentityBeans {
     }
 
     @Bean
-    OidcClientPort oidcClient(@Value("${identity.sso.client-secret:}") String clientSecret) {
-        return new NimbusOidcClient(clientSecret);
+    OidcClientPort oidcClient(OidcClientApi oidc) {
+        return new FederatedOidcClient(oidc);
+    }
+
+    /**
+     * Client OIDC dùng chung. Secret theo IdP: authentik dùng {@code identity.sso.client-secret}, đối tác dùng
+     * {@code identity.partner.client-secrets.<KÊNH>}. TODO(vault): đọc theo {@code idp_config.client_secret_ref}.
+     */
+    @Bean
+    OidcClientApi oidcClientApi(@Value("${identity.sso.client-secret:}") String ssoSecret, IdentityProperties props) {
+        Map<String, String> partnerSecrets = props.partner() == null || props.partner().clientSecrets() == null
+                ? Map.of() : props.partner().clientSecrets();
+        return new NimbusOidcClient(idp -> "PARTNER_OIDC".equals(idp.providerCode())
+                ? partnerSecrets.get(idp.channelCode()) : ssoSecret);
     }
 
     @Bean
@@ -429,5 +471,71 @@ public class IdentityBeans {
                                   PiiCipherPort cipher, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
         return new StaffBrokerService(staffTenant, redirectUri, federation, accounts, rbac, sessions, tokens,
                 tenants, oidc, store, profiles, groupMappings, cipher, outbox, uow, clock);
+    }
+
+    @Bean
+    StaffDirectoryApi staffDirectoryApi(@Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+                                        StaffProfileRepository profiles, AccountApi accounts, RbacApi rbac,
+                                        FederationApi federation, PiiCipherPort cipher, OutboxPort outbox,
+                                        UnitOfWorkPort uow, Clock clock) {
+        return new StaffDirectoryService(staffTenant, profiles, accounts, rbac, federation, cipher, outbox, uow, clock);
+    }
+
+    // ---- đăng nhập mạng xã hội
+    @Bean
+    SocialTokenVerifierPort socialTokenVerifier(IdentityProperties props) throws java.net.MalformedURLException {
+        var social = props.social();
+        return new NimbusSocialTokenVerifier(Map.of(
+                "GOOGLE", socialProvider(social == null ? null : social.google(),
+                        "https://www.googleapis.com/oauth2/v3/certs",
+                        Set.of("https://accounts.google.com", "accounts.google.com"), false),
+                "APPLE", socialProvider(social == null ? null : social.apple(), "https://appleid.apple.com/auth/keys",
+                        Set.of("https://appleid.apple.com"), true)));
+    }
+
+    private static NimbusSocialTokenVerifier.ProviderConfig socialProvider(IdentityProperties.SocialProvider config,
+                                                                           String defaultJwks, Set<String> issuers,
+                                                                           boolean nonceHashed)
+            throws java.net.MalformedURLException {
+        Set<String> audiences = config == null || config.clientIds() == null ? Set.of()
+                : config.clientIds().stream().map(String::trim).filter(s -> !s.isEmpty())
+                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        String jwks = config == null || config.jwksUri() == null || config.jwksUri().isBlank()
+                ? defaultJwks : config.jwksUri();
+        // Nimbus cache JWKS và tự tải lại khi gặp kid lạ (khoá provider xoay).
+        var keys = com.nimbusds.jose.jwk.source.JWKSourceBuilder
+                .<com.nimbusds.jose.proc.SecurityContext>create(java.net.URI.create(jwks).toURL())
+                .retrying(true).build();
+        return new NimbusSocialTokenVerifier.ProviderConfig(issuers, audiences, nonceHashed, keys);
+    }
+
+    @Bean
+    SocialFlowStorePort socialFlowStore(StringRedisTemplate redis) {
+        return new RedisSocialFlowStore(redis);
+    }
+
+    @Bean
+    SocialLoginApi socialLoginApi(SocialTokenVerifierPort verifier, SocialFlowStorePort store, AccountApi accounts,
+                                  FederationApi federation, MfaApi mfa, SessionApi sessions, TokenApi tokens,
+                                  TenantApi tenants, DeviceTrustPort devices, RateLimiterPort limiter,
+                                  OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new SocialLoginService(verifier, store, accounts, federation, mfa, sessions, tokens, tenants, devices,
+                limiter, outbox, uow, clock);
+    }
+
+    // ---- webview đối tác
+    @Bean
+    PartnerFlowStorePort partnerFlowStore(StringRedisTemplate redis) {
+        return new RedisPartnerFlowStore(redis);
+    }
+
+    @Bean
+    PartnerLoginApi partnerLoginApi(OidcClientApi oidc, PartnerFlowStorePort store, FederationApi federation,
+                                    AccountApi accounts, SessionApi sessions, TokenApi tokens, TenantApi tenants,
+                                    DeviceTrustPort devices, RateLimiterPort limiter, OutboxPort outbox,
+                                    UnitOfWorkPort uow, Clock clock, IdentityProperties props) {
+        String redirectUri = props.partner() == null ? null : props.partner().redirectUri();
+        return new PartnerLoginService(oidc, store, federation, accounts, sessions, tokens, tenants, devices, limiter,
+                outbox, uow, clock, redirectUri);
     }
 }

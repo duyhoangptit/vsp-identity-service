@@ -23,18 +23,43 @@ public class JdbcSessionRepository implements SessionRepository {
     public AuthSession save(AuthSession s) {
         jdbc.sql("""
                 INSERT INTO identity.auth_session (id, tenant_id, user_id, channel_code, auth_methods, auth_level,
-                                                   created_at, expires_at, revoked_at, revoke_reason)
+                                                   created_at, expires_at, revoked_at, revoke_reason, last_active_at,
+                                                   authenticated_at, scope)
                 VALUES (:id, :tenant, :user, :channel, CAST(:methods AS text[]), :level, :createdAt, :expiresAt,
-                        :revokedAt, :reason)
-                ON CONFLICT (id) DO UPDATE SET revoked_at = EXCLUDED.revoked_at, revoke_reason = EXCLUDED.revoke_reason
+                        :revokedAt, :reason, :lastActive, :authenticatedAt, :scope)
+                ON CONFLICT (id) DO UPDATE SET
+                    -- Đã thu hồi thì giữ nguyên: bản ghi cũ đọc trước lúc thu hồi không làm phiên sống lại.
+                    revoked_at = COALESCE(identity.auth_session.revoked_at, EXCLUDED.revoked_at),
+                    revoke_reason = COALESCE(identity.auth_session.revoke_reason, EXCLUDED.revoke_reason),
+                    last_active_at = GREATEST(identity.auth_session.last_active_at, EXCLUDED.last_active_at),
+                    authenticated_at = GREATEST(identity.auth_session.authenticated_at, EXCLUDED.authenticated_at)
                 """)
                 .param("id", s.id()).param("tenant", s.tenantId()).param("user", s.userId())
                 .param("channel", s.channel()).param("methods", toArrayLiteral(s.authMethods()))
                 .param("level", (short) s.authLevel()).param("createdAt", Timestamp.from(s.createdAt()))
                 .param("expiresAt", Timestamp.from(s.expiresAt()))
                 .param("revokedAt", s.revokedAt() == null ? null : Timestamp.from(s.revokedAt()))
-                .param("reason", s.revokeReason()).update();
+                .param("reason", s.revokeReason()).param("lastActive", Timestamp.from(s.lastActiveAt()))
+                .param("authenticatedAt", Timestamp.from(s.authenticatedAt())).param("scope", s.scope()).update();
         return s;
+    }
+
+    @Override
+    public void touch(UUID sessionId, Instant at) {
+        jdbc.sql("""
+                UPDATE identity.auth_session SET last_active_at = GREATEST(last_active_at, :at)
+                WHERE id = :id AND revoked_at IS NULL
+                """).param("id", sessionId).param("at", Timestamp.from(at)).update();
+    }
+
+    @Override
+    public boolean reauthenticate(UUID sessionId, Instant at) {
+        return jdbc.sql("""
+                UPDATE identity.auth_session
+                SET authenticated_at = GREATEST(COALESCE(authenticated_at, created_at), :at),
+                    last_active_at = GREATEST(last_active_at, :at)
+                WHERE id = :id AND revoked_at IS NULL AND expires_at > :at
+                """).param("id", sessionId).param("at", Timestamp.from(at)).update() > 0;
     }
 
     @Override
@@ -56,7 +81,8 @@ public class JdbcSessionRepository implements SessionRepository {
                 rs.getObject("user_id", UUID.class), rs.getString("channel_code"), null, amr,
                 rs.getInt("auth_level"), rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("expires_at").toInstant(), instant(rs.getTimestamp("revoked_at")),
-                rs.getString("revoke_reason"));
+                rs.getString("revoke_reason"), instant(rs.getTimestamp("last_active_at")),
+                instant(rs.getTimestamp("authenticated_at")), rs.getString("scope"));
     }
 
     private static Instant instant(Timestamp t) {

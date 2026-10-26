@@ -22,8 +22,11 @@ public class RedisSsoStore implements SsoStorePort {
 
     @Override
     public void putState(String state, SsoState value, Duration ttl) {
-        redis.opsForValue().set(key("oidc", state), value.nonce() + "|" + value.codeVerifier() + "|" + value.channel(),
-                ttl);
+        String stepUp = value.stepUp()
+                ? "|" + value.stepUpSessionId() + "|" + value.stepUpUserId() + "|" + value.startedAt().getEpochSecond()
+                : "";
+        redis.opsForValue().set(key("oidc", state),
+                value.nonce() + "|" + value.codeVerifier() + "|" + value.channel() + stepUp, ttl);
     }
 
     @Override
@@ -32,8 +35,15 @@ public class RedisSsoStore implements SsoStorePort {
         if (raw == null) {
             return Optional.empty();
         }
-        String[] p = raw.split("\\|", 3);
-        return p.length == 3 ? Optional.of(new SsoState(p[0], p[1], p[2])) : Optional.empty();
+        String[] p = raw.split("\\|", 6);
+        if (p.length == 3) {
+            return Optional.of(new SsoState(p[0], p[1], p[2]));
+        }
+        if (p.length == 6) {
+            return Optional.of(new SsoState(p[0], p[1], p[2], UUID.fromString(p[3]), UUID.fromString(p[4]),
+                    java.time.Instant.ofEpochSecond(Long.parseLong(p[5]))));
+        }
+        return Optional.empty();
     }
 
     @Override

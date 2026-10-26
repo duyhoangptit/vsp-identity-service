@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -68,7 +69,11 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
         vn.hsr.ticket.identity.session.infrastructure.web.InternalSessionsController.class,
         vn.hsr.ticket.identity.rbac.infrastructure.web.InternalAuthzController.class,
         vn.hsr.ticket.identity.shared.infrastructure.web.InternalTokenIntrospectionController.class,
-        vn.hsr.ticket.identity.auth.infrastructure.web.MeIdentifiersController.class})
+        vn.hsr.ticket.identity.auth.infrastructure.web.MeIdentifiersController.class,
+        vn.hsr.ticket.identity.staffbroker.infrastructure.web.AdminStaffController.class,
+        vn.hsr.ticket.identity.staffbroker.infrastructure.web.StaffStepUpController.class,
+        vn.hsr.ticket.identity.auth.infrastructure.web.SocialAuthController.class,
+        vn.hsr.ticket.identity.auth.infrastructure.web.PartnerOidcController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
@@ -125,6 +130,12 @@ class SecurityChainTest {
     vn.hsr.ticket.identity.staffbroker.api.StaffBrokerApi broker;
     @MockitoBean
     vn.hsr.ticket.identity.auth.api.IdentifierChangeApi identifierChange;
+    @MockitoBean
+    vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi directory;
+    @MockitoBean
+    vn.hsr.ticket.identity.auth.api.SocialLoginApi social;
+    @MockitoBean
+    vn.hsr.ticket.identity.auth.api.PartnerLoginApi partners;
 
     private final UUID uid = UUID.randomUUID();
     private final UUID sid = UUID.randomUUID();
@@ -133,10 +144,24 @@ class SecurityChainTest {
             throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(issuer).subject(uid.toString()).audience(audience)
                 .jwtID("jti-1").issueTime(Date.from(iat)).expirationTime(Date.from(exp))
-                .claim("sid", sid.toString()).claim("chn", "APP").claim("acr", "1").build();
+                .claim("sid", sid.toString()).claim("chn", "APP").claim("acr", "1")
+                .claim("auth_time", iat.getEpochSecond()).build();
         SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(signWith.getKeyID())
                 .type(JOSEObjectType.JWT).build(), claims);
         jwt.sign(new ECDSASigner(signWith));
+        return jwt.serialize();
+    }
+
+    private String tokenWithoutAuthTime() throws Exception {
+        Instant now = Instant.now();
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(CUSTOMER_ISS).subject(uid.toString())
+                .audience("ticket-platform").jwtID("jti-3").issueTime(Date.from(now.minusSeconds(5)))
+                .expirationTime(Date.from(now.plusSeconds(900))).claim("sid", sid.toString()).claim("chn", "APP")
+                .claim("acr", "1").build();
+        var key = keys.activeKey("ticket-customer");
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID())
+                .type(JOSEObjectType.JWT).build(), claims);
+        jwt.sign(new ECDSASigner(key));
         return jwt.serialize();
     }
 
@@ -648,7 +673,7 @@ class SecurityChainTest {
                 new vn.hsr.ticket.identity.shared.kernel.DomainException(
                         vn.hsr.ticket.identity.shared.kernel.IdentityError.REAUTH_REQUIRED));
 
-        mvc.perform(post("/api/v1/me/identifiers/otp").header("Authorization", bearer(valid()))
+        mvc.perform(post("/api/v1/me/identifiers/otp").header("Authorization", bearer(tokenWithoutAuthTime()))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"type\":\"PHONE\",\"value\":\"0987654321\"}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
@@ -672,5 +697,183 @@ class SecurityChainTest {
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
         mvc.perform(delete("/api/v1/me/sessions/khong-phai-uuid").header("Authorization", bearer(valid())))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
+    }
+
+    // ---- GET/POST /api/v1/admin/users
+
+    @Test
+    void danh_ba_nhan_vien_can_quyen_quan_tri() throws Exception {
+        mvc.perform(get("/api/v1/admin/users")).andExpect(status().isUnauthorized());
+        grant();
+        mvc.perform(get("/api/v1/admin/users").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/admin/users").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeCode\":\"NV001\",\"displayName\":\"A\"}"))
+                .andExpect(status().isForbidden());
+        verify(directory, never()).search(any(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.anyInt());
+        verify(directory, never()).provision(any());
+    }
+
+    @Test
+    void tim_nhan_vien_tra_trang_va_khong_cache() throws Exception {
+        grant("identity.user.manage");
+        UUID staff = UUID.randomUUID();
+        when(directory.search("van", 0, 20)).thenReturn(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage(
+                List.of(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffSummary(staff, "NV001",
+                        "Nguyễn Văn A", "OPS", "ACTIVE", java.util.Set.of("OPS_STAFF"), true)), 1, 0, 20));
+
+        mvc.perform(get("/api/v1/admin/users?q=van").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].employeeCode").value("NV001"))
+                .andExpect(jsonPath("$.items[0].roles[0]").value("OPS_STAFF"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+    }
+
+    @Test
+    void tao_truoc_nhan_vien_tra_201_va_ghi_nguoi_tao() throws Exception {
+        grant("identity.user.manage");
+        UUID created = UUID.randomUUID();
+        when(directory.provision(any())).thenReturn(created);
+
+        mvc.perform(post("/api/v1/admin/users").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeCode\":\"NV001\",\"displayName\":\"Nguyễn Văn A\",\"departmentCode\":\"OPS\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userId").value(created.toString()))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        verify(directory).provision(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.ProvisionStaffCommand(
+                "NV001", "Nguyễn Văn A", "OPS", uid));
+    }
+
+    @Test
+    void tao_truoc_thieu_truong_bat_buoc_tra_422() throws Exception {
+        grant("identity.user.manage");
+        mvc.perform(post("/api/v1/admin/users").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"employeeCode\":\"NV001\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        verify(directory, never()).provision(any());
+    }
+
+    // ---- step-up USER_ADMIN
+
+    private String loggedInMinutesAgo(long minutes) throws Exception {
+        return tokenWithAuthTime(Instant.now().minusSeconds(minutes * 60));
+    }
+
+    @Test
+    void thao_tac_quan_tri_khi_xac_thuc_qua_10_phut_phai_step_up() throws Exception {
+        grant("identity.user.manage", "identity.role.approve");
+        String stale = loggedInMinutesAgo(11);
+
+        mvc.perform(post("/api/v1/admin/users/" + UUID.randomUUID() + "/enable").header("Authorization", bearer(stale)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
+        mvc.perform(put("/api/v1/admin/users/" + UUID.randomUUID() + "/roles").header("Authorization", bearer(stale))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"OPS_STAFF\"}"))
+                .andExpect(jsonPath("$.code").value("IDN-4034"));
+        mvc.perform(post("/api/v1/admin/role-assignments/" + UUID.randomUUID() + "/approve")
+                .header("Authorization", bearer(stale))).andExpect(jsonPath("$.code").value("IDN-4034"));
+        mvc.perform(post("/api/v1/admin/users").header("Authorization", bearer(stale))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeCode\":\"NV001\",\"displayName\":\"A\"}"))
+                .andExpect(jsonPath("$.code").value("IDN-4034"));
+        verify(accounts, never()).enable(any());
+        verify(rbac, never()).assign(any());
+        verify(rbac, never()).approve(any(), any());
+        verify(directory, never()).provision(any());
+    }
+
+    @Test
+    void thao_tac_quan_tri_trong_10_phut_va_thao_tac_chi_doc_khong_can_step_up() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+
+        mvc.perform(post("/api/v1/admin/users/" + target + "/enable")
+                .header("Authorization", bearer(loggedInMinutesAgo(9)))).andExpect(status().isNoContent());
+        verify(accounts).enable(target);
+        when(rbac.listRoles(any())).thenReturn(List.of());
+        mvc.perform(get("/api/v1/admin/role-matrix").header("Authorization", bearer(loggedInMinutesAgo(60))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void khong_co_quyen_thi_403_idn_4031_truoc_khi_xet_step_up() throws Exception {
+        grant();
+        mvc.perform(post("/api/v1/admin/users/" + UUID.randomUUID() + "/enable")
+                        .header("Authorization", bearer(loggedInMinutesAgo(60))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+    }
+
+    @Test
+    void bat_dau_step_up_dung_sid_va_sub_cua_token() throws Exception {
+        when(broker.beginStepUp(sid, uid)).thenReturn("https://sso.test/authorize?prompt=login");
+
+        mvc.perform(post("/backoffice/v1/auth/step-up").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.authorizationUrl").value("https://sso.test/authorize?prompt=login"));
+        mvc.perform(post("/backoffice/v1/auth/step-up")).andExpect(status().isUnauthorized());
+    }
+
+    // ---- đăng nhập mạng xã hội
+
+    @Test
+    void dang_nhap_mang_xa_hoi_khong_can_token() throws Exception {
+        when(social.issueNonce()).thenReturn(new vn.hsr.ticket.identity.auth.api.SocialLoginApi.SocialNonce("n-1",
+                Instant.now().plusSeconds(300)));
+
+        mvc.perform(post("/api/v1/auth/social/nonce")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.nonce").value("n-1"));
+    }
+
+    @Test
+    void lan_dau_tra_404_idn_4043_kem_ve_lien_ket() throws Exception {
+        when(social.exchange(any())).thenThrow(new vn.hsr.ticket.identity.shared.kernel.DomainException(
+                vn.hsr.ticket.identity.shared.kernel.IdentityError.SOCIAL_LINK_REQUIRED)
+                .with("socialTicket", "t-1").with("socialTicketExpiresIn", 600L));
+
+        mvc.perform(post("/api/v1/auth/social/google/exchange").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"eyJ\",\"nonce\":\"n-1\",\"channel\":\"APP\"}"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("IDN-4043"))
+                .andExpect(jsonPath("$.socialTicket").value("t-1"))
+                .andExpect(jsonPath("$.socialTicketExpiresIn").value(600));
+        verify(social).exchange(org.mockito.ArgumentMatchers.argThat(c -> c.provider().equals("google")
+                && c.tenantCode().equals("ticket-customer") && c.nonce().equals("n-1")));
+    }
+
+    @Test
+    void hoan_tat_lien_ket_khong_can_token_va_thieu_truong_tra_422() throws Exception {
+        mvc.perform(post("/api/v1/auth/social/complete").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"socialTicket\":\"t-1\",\"phone\":\"0912345678\",\"channel\":\"APP\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        verify(social, never()).complete(any());
+    }
+
+    // ---- webview đối tác
+
+    @Test
+    void webview_doi_tac_chuyen_huong_khong_can_token() throws Exception {
+        when(partners.beginLogin("ticket-customer", "momo")).thenReturn("https://oidc.momo.test/authorize?state=s");
+
+        mvc.perform(get("/api/v1/auth/partner-oidc/momo/authorize")).andExpect(status().isFound())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Location", "https://oidc.momo.test/authorize?state=s"));
+    }
+
+    @Test
+    void nguoi_dung_doi_tac_moi_nhan_422_kem_ve_dang_ky() throws Exception {
+        when(partners.complete(any())).thenThrow(new vn.hsr.ticket.identity.shared.kernel.DomainException(
+                vn.hsr.ticket.identity.shared.kernel.IdentityError.CONSENT_REQUIRED).with("partnerTicket", "p-1"));
+
+        mvc.perform(post("/api/v1/auth/partner-oidc/MOMO/callback").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"c\",\"state\":\"s\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4223"))
+                .andExpect(jsonPath("$.partnerTicket").value("p-1"));
+        mvc.perform(post("/api/v1/auth/partner-oidc/MOMO/register").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"partnerTicket\":\"p-1\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        verify(partners, never()).register(any());
     }
 }

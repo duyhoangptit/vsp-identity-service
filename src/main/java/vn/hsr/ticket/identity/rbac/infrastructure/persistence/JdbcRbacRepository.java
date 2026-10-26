@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 import vn.hsr.ticket.identity.rbac.domain.AssignmentStatus;
+import vn.hsr.ticket.identity.rbac.domain.GrantSource;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
 import vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest;
 import vn.hsr.ticket.identity.rbac.domain.UserRole;
@@ -31,13 +32,19 @@ public class JdbcRbacRepository implements RbacRepository {
     @Override
     public UserRole save(UserRole r) {
         jdbc.sql("""
-                INSERT INTO identity.user_role (user_id, role_id, scope, status, last_recertified_at)
-                VALUES (:user, :role, CAST(:scope AS jsonb), :status, :recert)
+                INSERT INTO identity.user_role (user_id, role_id, scope, status, last_recertified_at,
+                                                granted_by_user_id, grant_source, granted_at)
+                VALUES (:user, :role, CAST(:scope AS jsonb), :status, :recert, :grantedBy, :source,
+                        COALESCE(:grantedAt, now()))
                 ON CONFLICT (user_id, role_id) DO UPDATE SET scope = EXCLUDED.scope, status = EXCLUDED.status,
-                    last_recertified_at = EXCLUDED.last_recertified_at
+                    last_recertified_at = EXCLUDED.last_recertified_at,
+                    granted_by_user_id = EXCLUDED.granted_by_user_id, grant_source = EXCLUDED.grant_source,
+                    granted_at = EXCLUDED.granted_at
                 """)
                 .param("user", r.userId()).param("role", r.roleId()).param("scope", json.writeValueAsString(r.scope()))
-                .param("status", r.status().name()).param("recert", ts(r.lastRecertifiedAt())).update();
+                .param("status", r.status().name()).param("recert", ts(r.lastRecertifiedAt()))
+                .param("grantedBy", r.grantedBy()).param("source", r.source().name())
+                .param("grantedAt", ts(r.grantedAt())).update();
         return r;
     }
 
@@ -51,6 +58,18 @@ public class JdbcRbacRepository implements RbacRepository {
     public List<UserRole> findActiveByUser(UUID userId) {
         return jdbc.sql("SELECT * FROM identity.user_role WHERE user_id = :u AND status = 'ACTIVE'")
                 .param("u", userId).query((rs, n) -> mapRole(rs)).list();
+    }
+
+    @Override
+    public List<UserRole> findByUserAndStatus(UUID userId, AssignmentStatus status) {
+        return jdbc.sql("SELECT * FROM identity.user_role WHERE user_id = :u AND status = :s")
+                .param("u", userId).param("s", status.name()).query((rs, n) -> mapRole(rs)).list();
+    }
+
+    @Override
+    public List<UserRole> findByStatusBefore(AssignmentStatus status, java.time.Instant cutoff) {
+        return jdbc.sql("SELECT * FROM identity.user_role WHERE status = :s AND granted_at < :cutoff")
+                .param("s", status.name()).param("cutoff", ts(cutoff)).query((rs, n) -> mapRole(rs)).list();
     }
 
     @Override
@@ -87,7 +106,8 @@ public class JdbcRbacRepository implements RbacRepository {
     private UserRole mapRole(ResultSet rs) throws SQLException {
         return new UserRole(rs.getObject("user_id", UUID.class), rs.getInt("role_id"),
                 scope(rs.getString("scope")), AssignmentStatus.valueOf(rs.getString("status")),
-                instant(rs.getTimestamp("last_recertified_at")));
+                instant(rs.getTimestamp("last_recertified_at")), rs.getObject("granted_by_user_id", UUID.class),
+                GrantSource.valueOf(rs.getString("grant_source")), instant(rs.getTimestamp("granted_at")));
     }
 
     private RoleAssignmentRequest mapRequest(ResultSet rs) throws SQLException {

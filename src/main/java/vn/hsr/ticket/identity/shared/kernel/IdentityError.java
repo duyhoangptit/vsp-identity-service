@@ -18,6 +18,7 @@ public enum IdentityError {
     REAUTH_REQUIRED("IDN-4034", 403, "Cần đăng nhập lại để thực hiện thao tác này"),
     NOT_FOUND("IDN-4041", 404, "Không tìm thấy dữ liệu"),
     ACCOUNT_NOT_REGISTERED("IDN-4042", 404, "Số điện thoại chưa đăng ký tài khoản"),
+    SOCIAL_LINK_REQUIRED("IDN-4043", 404, "Tài khoản mạng xã hội chưa liên kết, cần xác thực số điện thoại"),
     IDENTIFIER_EXISTS("IDN-4091", 409, "Định danh đã tồn tại"),
     CHALLENGE_EXPIRED("IDN-4101", 410, "Yêu cầu xác nhận đã hết hạn hoặc đã được dùng"),
     SCOPE_REQUIRED("IDN-4221", 422, "Vai trò này cần khai báo phạm vi"),

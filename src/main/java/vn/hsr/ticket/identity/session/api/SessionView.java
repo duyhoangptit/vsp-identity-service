@@ -4,6 +4,22 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * {@code authenticatedAt}: lần xác thực mạnh gần nhất (đăng nhập hoặc step-up), là claim {@code auth_time}.
+ * {@code scope}: phạm vi hạn chế của phiên, là claim {@code scope}; null là phiên đầy đủ.
+ */
 public record SessionView(UUID id, UUID userId, int tenantId, String channel, String deviceRef,
-                          List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt) {
+                          List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt,
+                          Instant authenticatedAt, String scope) {
+
+    public SessionView(UUID id, UUID userId, int tenantId, String channel, String deviceRef, List<String> authMethods,
+                       int authLevel, Instant createdAt, Instant expiresAt, Instant authenticatedAt) {
+        this(id, userId, tenantId, channel, deviceRef, authMethods, authLevel, createdAt, expiresAt, authenticatedAt,
+                null);
+    }
+
+    public SessionView(UUID id, UUID userId, int tenantId, String channel, String deviceRef, List<String> authMethods,
+                       int authLevel, Instant createdAt, Instant expiresAt) {
+        this(id, userId, tenantId, channel, deviceRef, authMethods, authLevel, createdAt, expiresAt, createdAt, null);
+    }
 }

@@ -23,6 +23,11 @@ public class FederationService implements FederationApi {
     }
 
     @Override
+    public Optional<IdpConfigView> partnerIdpConfig(String tenantCode, String channelCode) {
+        return repository.findPartnerIdp(tenants.requireByCode(tenantCode).id(), channelCode);
+    }
+
+    @Override
     public Optional<UUID> findUser(String tenantCode, String providerCode, String issuer, String subject) {
         return repository.findUser(tenants.requireByCode(tenantCode).id(), providerCode, issuer, subject);
     }
@@ -35,6 +40,11 @@ public class FederationService implements FederationApi {
     @Override
     public void recordLogin(String tenantCode, String providerCode, String issuer, String subject) {
         repository.touch(tenants.requireByCode(tenantCode).id(), providerCode, issuer, subject);
+    }
+
+    @Override
+    public boolean isLinked(UUID userId, String providerCode) {
+        return repository.isLinked(userId, providerCode);
     }
 
     @Override

@@ -12,6 +12,11 @@ public interface RbacRepository {
 
     List<UserRole> findActiveByUser(UUID userId);
 
+    List<UserRole> findByUserAndStatus(UUID userId, AssignmentStatus status);
+
+    /** Mọi gán vai trò ở {@code status} vào trạng thái đó trước {@code cutoff} (job quét hạn). */
+    List<UserRole> findByStatusBefore(AssignmentStatus status, java.time.Instant cutoff);
+
     RoleAssignmentRequest save(RoleAssignmentRequest request);
 
     Optional<RoleAssignmentRequest> findRequest(UUID requestId);

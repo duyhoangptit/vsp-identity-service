@@ -13,6 +13,8 @@ import vn.hsr.ticket.identity.session.api.SessionRevokedPayload;
 import vn.hsr.ticket.identity.session.api.SessionView;
 import vn.hsr.ticket.identity.session.domain.AuthSession;
 import vn.hsr.ticket.identity.session.domain.SessionDenylistPort;
+import vn.hsr.ticket.identity.session.domain.SessionPolicy;
+import vn.hsr.ticket.identity.session.domain.SessionPolicyPort;
 import vn.hsr.ticket.identity.session.domain.SessionRepository;
 import vn.hsr.ticket.identity.shared.kernel.Topics;
 import vn.hsr.ticket.identity.shared.kernel.Ulid;
@@ -27,9 +29,12 @@ public class SessionService implements SessionApi {
     private final UnitOfWorkPort unitOfWork;
     private final Clock clock;
     private final Duration accessTokenTtl;
+    private final SessionPolicyPort policies;
 
     public SessionService(SessionRepository repository, SessionDenylistPort denylist, OutboxPort outbox,
-                          UnitOfWorkPort unitOfWork, Clock clock, Duration accessTokenTtl) {
+                          UnitOfWorkPort unitOfWork, Clock clock, Duration accessTokenTtl,
+                          SessionPolicyPort policies) {
+        this.policies = policies;
         this.repository = repository;
         this.denylist = denylist;
         this.outbox = outbox;
@@ -43,8 +48,52 @@ public class SessionService implements SessionApi {
         Instant now = clock.instant();
         AuthSession session = new AuthSession(Ulid.next(clock), command.tenantId(), command.userId(),
                 command.channel(), command.deviceRef(), command.authMethods(), command.authLevel(), now,
-                now.plus(command.lifetime()), null, null);
-        return toView(unitOfWork.execute(() -> repository.save(session)));
+                now.plus(command.lifetime()), null, null, now, now, command.scope());
+        return toView(unitOfWork.execute(() -> {
+            AuthSession saved = repository.save(session);
+            enforceLimit(command.userId(), saved, policies.forTenant(command.tenantId()));
+            return saved;
+        }));
+    }
+
+    /** Vượt giới hạn phiên của realm thì thu hồi các phiên cũ nhất (không bao giờ thu hồi phiên vừa mở). */
+    private void enforceLimit(UUID userId, AuthSession opened, SessionPolicy policy) {
+        Instant now = clock.instant();
+        List<AuthSession> others = repository.findActiveByUser(userId).stream()
+                .filter(s -> s.isActive(now) && !s.id().equals(opened.id()))
+                .sorted(Comparator.comparing(AuthSession::createdAt).thenComparing(AuthSession::id))
+                .toList();
+        int excess = others.size() + 1 - policy.maxActivePerUser();
+        others.stream().limit(Math.max(0, excess)).forEach(s -> revokeInternal(s, "SESSION_LIMIT"));
+    }
+
+    @Override
+    public Optional<SessionView> resume(UUID sessionId) {
+        if (denylist.isSessionDenied(sessionId)) {
+            return Optional.empty();
+        }
+        Instant now = clock.instant();
+        AuthSession session = repository.findById(sessionId).filter(s -> s.isActive(now)).orElse(null);
+        if (session == null) {
+            return Optional.empty();
+        }
+        Duration idle = policies.forTenant(session.tenantId()).idleTimeout();
+        if (idle == null) {
+            // Realm không giới hạn idle (khách): chỉ đọc, không ghi DB.
+            return Optional.of(toView(session));
+        }
+        if (session.isIdle(now, idle)) {
+            // Thu hồi và sự kiện session.revoked phải cùng transaction (outbox).
+            unitOfWork.run(() -> revokeInternal(session, "EXPIRED"));
+            return Optional.empty();
+        }
+        repository.touch(session.id(), now);
+        return Optional.of(toView(session));
+    }
+
+    @Override
+    public boolean reauthenticate(UUID sessionId) {
+        return !denylist.isSessionDenied(sessionId) && repository.reauthenticate(sessionId, clock.instant());
     }
 
     @Override
@@ -113,6 +162,6 @@ public class SessionService implements SessionApi {
 
     private static SessionView toView(AuthSession s) {
         return new SessionView(s.id(), s.userId(), s.tenantId(), s.channel(), s.deviceRef(), s.authMethods(),
-                s.authLevel(), s.createdAt(), s.expiresAt());
+                s.authLevel(), s.createdAt(), s.expiresAt(), s.authenticatedAt(), s.scope());
     }
 }

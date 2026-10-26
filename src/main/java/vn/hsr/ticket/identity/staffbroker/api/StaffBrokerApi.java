@@ -20,7 +20,16 @@ public interface StaffBrokerApi {
      */
     String completeLogin(String code, String state);
 
-    /** Đổi mã một lần lấy cặp token của phiên vừa tạo. */
+    /**
+     * Bắt đầu xác thực lại (step-up) cho phiên nhân viên đang đăng nhập: trả URL sang IdP buộc đăng nhập lại và MFA.
+     * Callback ({@link #completeLogin}) cập nhật {@code auth_time} của chính phiên đó, không mở phiên mới.
+     *
+     * @throws vn.hsr.ticket.identity.shared.kernel.DomainException SESSION_REVOKED nếu phiên không còn, FORBIDDEN nếu
+     *         không phải phiên nhân viên của người gọi
+     */
+    String beginStepUp(java.util.UUID sessionId, java.util.UUID userId);
+
+    /** Đổi mã một lần lấy cặp token của phiên vừa tạo (hoặc vừa xác thực lại). */
     TokenPair exchange(String ssoCode);
 
     /** Back-channel logout từ authentik: thu hồi mọi phiên của nhân viên. Idempotent, bỏ qua người lạ. */

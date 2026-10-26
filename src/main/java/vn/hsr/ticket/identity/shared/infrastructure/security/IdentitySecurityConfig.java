@@ -2,8 +2,10 @@ package vn.hsr.ticket.identity.shared.infrastructure.security;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -63,8 +65,8 @@ public class IdentitySecurityConfig {
     }
 
     @Bean
-    public AdminPermissionGuard adminPermissionGuard(RbacApi rbac) {
-        return new AdminPermissionGuard(rbac);
+    public AdminPermissionGuard adminPermissionGuard(RbacApi rbac, ObjectProvider<Clock> clock) {
+        return new AdminPermissionGuard(rbac, clock.getIfAvailable(Clock::systemUTC));
     }
 
     @Bean
@@ -79,6 +81,11 @@ public class IdentitySecurityConfig {
                         .requestMatchers("/api/v1/auth/register", "/api/v1/auth/otp/send",
                                 "/api/v1/auth/otp/verify", "/api/v1/auth/login", "/api/v1/auth/mfa/verify", "/api/v1/auth/password/forgot",
                                 "/api/v1/auth/password/reset", "/api/v1/auth/refresh").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/social/nonce", "/api/v1/auth/social/*/exchange",
+                                "/api/v1/auth/social/complete").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/partner-oidc/*/authorize").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/partner-oidc/*/callback",
+                                "/api/v1/auth/partner-oidc/*/register").permitAll()
                         .requestMatchers("/t/*/.well-known/jwks.json").permitAll()
                         .requestMatchers("/backoffice/v1/auth/sso/**").permitAll()
                         // TODO: chuyển actuator sang cổng quản trị riêng; prometheus hiện mở như trước khi có security.

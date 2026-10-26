@@ -28,13 +28,23 @@ public class JdbcFederationRepository implements FederationRepository {
         return jdbc.sql("""
                 SELECT * FROM identity.idp_config
                 WHERE tenant_id = :t AND provider_code = :p AND channel_code IS NULL AND is_enabled
-                """).param("t", tenantId).param("p", providerCode).query((rs, n) -> {
-                    Array scopes = rs.getArray("scopes");
-                    return new IdpConfigView(rs.getString("provider_code"), rs.getString("client_id"),
-                            rs.getString("client_secret_ref"), rs.getString("issuer_url"),
-                            Arrays.asList((String[]) scopes.getArray()),
-                            json.readValue(rs.getString("attribute_mapping"), MAPPING));
-                }).optional();
+                """).param("t", tenantId).param("p", providerCode).query((rs, n) -> idp(rs)).optional();
+    }
+
+    @Override
+    public Optional<IdpConfigView> findPartnerIdp(int tenantId, String channelCode) {
+        return jdbc.sql("""
+                SELECT * FROM identity.idp_config
+                WHERE tenant_id = :t AND provider_code = 'PARTNER_OIDC' AND channel_code = :c AND is_enabled
+                """).param("t", tenantId).param("c", channelCode).query((rs, n) -> idp(rs)).optional();
+    }
+
+    private IdpConfigView idp(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Array scopes = rs.getArray("scopes");
+        return new IdpConfigView(rs.getString("provider_code"), rs.getString("client_id"),
+                rs.getString("client_secret_ref"), rs.getString("issuer_url"),
+                Arrays.asList((String[]) scopes.getArray()),
+                json.readValue(rs.getString("attribute_mapping"), MAPPING), rs.getString("channel_code"));
     }
 
     @Override
@@ -62,6 +72,12 @@ public class JdbcFederationRepository implements FederationRepository {
                 UPDATE identity.federated_identity SET last_login_at = now()
                 WHERE tenant_id = :t AND provider_code = :p AND issuer = :i AND provider_subject = :s
                 """).param("t", tenantId).param("p", providerCode).param("i", issuer).param("s", subject).update();
+    }
+
+    @Override
+    public boolean isLinked(UUID userId, String providerCode) {
+        return jdbc.sql("SELECT count(*) FROM identity.federated_identity WHERE user_id = :u AND provider_code = :p")
+                .param("u", userId).param("p", providerCode).query(Long.class).single() > 0;
     }
 
     @Override

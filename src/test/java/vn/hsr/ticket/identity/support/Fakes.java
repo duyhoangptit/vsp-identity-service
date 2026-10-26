@@ -20,6 +20,8 @@ import vn.hsr.ticket.identity.account.domain.UserAccount;
 import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
 import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
+import vn.hsr.ticket.identity.staffbroker.domain.StaffProfile;
+import vn.hsr.ticket.identity.staffbroker.domain.StaffProfileRepository;
 import vn.hsr.ticket.identity.token.domain.StaffClaims;
 import vn.hsr.ticket.identity.token.domain.StaffClaimsPort;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
@@ -362,6 +364,24 @@ public final class Fakes {
         public List<AuthSession> findActiveByUser(UUID userId) {
             return byId.values().stream().filter(s -> s.userId().equals(userId) && s.revokedAt() == null).toList();
         }
+
+        @Override
+        public void touch(UUID sessionId, Instant at) {
+            AuthSession session = byId.get(sessionId);
+            if (session != null && session.revokedAt() == null) {
+                session.touch(at);
+            }
+        }
+
+        @Override
+        public boolean reauthenticate(UUID sessionId, Instant at) {
+            AuthSession session = byId.get(sessionId);
+            if (session == null || !session.isActive(at)) {
+                return false;
+            }
+            session.reauthenticate(at);
+            return true;
+        }
     }
 
     public static final class MemoryDenylist implements SessionDenylistPort {
@@ -582,6 +602,8 @@ public final class Fakes {
     /** Liên kết IdP theo người dùng; chỉ đủ cho test xoá dữ liệu. */
     public static final class MemoryFederation implements FederationApi, Rollbackable {
         public final Map<UUID, List<String>> linksByUser = new HashMap<>();
+        /** Cấu hình OIDC của đối tác theo mã kênh. */
+        public final Map<String, IdpConfigView> partnerIdps = new HashMap<>();
 
         @Override
         public Optional<IdpConfigView> idpConfig(String tenantCode, String providerCode) {
@@ -609,6 +631,16 @@ public final class Fakes {
         }
 
         @Override
+        public boolean isLinked(UUID userId, String providerCode) {
+            return linksByUser.containsKey(userId);
+        }
+
+        @Override
+        public Optional<IdpConfigView> partnerIdpConfig(String tenantCode, String channelCode) {
+            return Optional.ofNullable(partnerIdps.get(channelCode));
+        }
+
+        @Override
         public Runnable snapshot() {
             Map<UUID, List<String>> copy = new HashMap<>(linksByUser);
             return () -> {
@@ -627,6 +659,51 @@ public final class Fakes {
         public StaffClaims claimsFor(UUID userId) {
             calls++;
             return byUser.getOrDefault(userId, new StaffClaims(List.of(), List.of(), Map.of()));
+        }
+    }
+
+    /** Hồ sơ nhân viên trong bộ nhớ, ghi vào danh sách do test giữ; mã nhân viên duy nhất như chỉ mục thật. */
+    public static final class MemoryStaffProfiles implements StaffProfileRepository {
+        private final List<StaffProfile> rows;
+
+        public MemoryStaffProfiles(List<StaffProfile> rows) {
+            this.rows = rows;
+        }
+
+        @Override
+        public void upsert(StaffProfile profile) {
+            if (profile.employeeCode() != null && rows.stream().anyMatch(r -> !r.userId().equals(profile.userId())
+                    && profile.employeeCode().equals(r.employeeCode()))) {
+                throw new vn.hsr.ticket.identity.shared.kernel.DomainException(
+                        vn.hsr.ticket.identity.shared.kernel.IdentityError.IDENTIFIER_EXISTS);
+            }
+            rows.removeIf(r -> r.userId().equals(profile.userId()));
+            rows.add(profile);
+        }
+
+        @Override
+        public Optional<UUID> findUserIdByEmployeeCode(String employeeCode) {
+            return rows.stream().filter(r -> employeeCode.equals(r.employeeCode())).map(StaffProfile::userId)
+                    .findFirst();
+        }
+
+        @Override
+        public List<StaffProfile> search(String text, String code, int offset, int limit) {
+            return matching(text, code).skip(offset).limit(limit).toList();
+        }
+
+        @Override
+        public long count(String text, String code) {
+            return matching(text, code).count();
+        }
+
+        private java.util.stream.Stream<StaffProfile> matching(String text, String code) {
+            return rows.stream()
+                    .filter(r -> (text == null && code == null)
+                            || (text != null && r.displayNameSearch().contains(text))
+                            || (code != null && code.equals(r.employeeCode())))
+                    .sorted(java.util.Comparator.comparing(StaffProfile::displayNameSearch)
+                            .thenComparing(StaffProfile::userId));
         }
     }
 }

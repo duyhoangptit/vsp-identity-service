@@ -12,19 +12,41 @@ public final class UserRole {
     private final Map<String, Object> scope;
     private AssignmentStatus status;
     private Instant lastRecertifiedAt;
+    private final UUID grantedBy;
+    private final GrantSource source;
+    private Instant grantedAt;
 
+    /**
+     * @param grantedBy người gán/duyệt; null khi hệ thống tự cấp theo group
+     * @param grantedAt lúc vào trạng thái hiện tại (duyệt, có hiệu lực); dùng để tính hạn thiết lập MFA
+     */
     public UserRole(UUID userId, int roleId, Map<String, Object> scope, AssignmentStatus status,
-                    Instant lastRecertifiedAt) {
+                    Instant lastRecertifiedAt, UUID grantedBy, GrantSource source, Instant grantedAt) {
         this.userId = userId;
         this.roleId = roleId;
         this.scope = Map.copyOf(scope);
         this.status = status;
         this.lastRecertifiedAt = lastRecertifiedAt;
+        this.grantedBy = grantedBy;
+        this.source = java.util.Objects.requireNonNull(source);
+        this.grantedAt = grantedAt;
     }
 
     public void activate(Instant now) {
         status = AssignmentStatus.ACTIVE;
         lastRecertifiedAt = now;
+        grantedAt = now;
+    }
+
+    /** Đã duyệt nhưng người được gán chưa có phiên qua MFA: quyền chưa có hiệu lực. */
+    public void awaitMfa(Instant now) {
+        status = AssignmentStatus.PENDING_MFA;
+        grantedAt = now;
+    }
+
+    /** Quá hạn thiết lập MFA: khoá, muốn có lại phải gán và duyệt lại. */
+    public void lock() {
+        status = AssignmentStatus.LOCKED;
     }
 
     public void revoke() {
@@ -49,5 +71,17 @@ public final class UserRole {
 
     public Instant lastRecertifiedAt() {
         return lastRecertifiedAt;
+    }
+
+    public UUID grantedBy() {
+        return grantedBy;
+    }
+
+    public GrantSource source() {
+        return source;
+    }
+
+    public Instant grantedAt() {
+        return grantedAt;
     }
 }

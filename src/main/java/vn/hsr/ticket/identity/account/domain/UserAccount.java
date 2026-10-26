@@ -55,6 +55,14 @@ public final class UserAccount {
         return new UserAccount(id, tenantId, AccountStatus.ACTIVE, null, null, now, null, 0, List.of());
     }
 
+    /**
+     * Nhân viên được admin tạo trước lần SSO đầu tiên (pre-provision): PENDING, không có định danh đăng nhập; chỉ
+     * thành ACTIVE khi lần SSO đầu gắn được danh tính IdP ({@link #activateProvisioned}).
+     */
+    public static UserAccount provisionStaff(UUID id, int tenantId, Instant now) {
+        return new UserAccount(id, tenantId, AccountStatus.PENDING, null, null, now, null, 0, List.of());
+    }
+
     public static UserAccount reconstitute(UUID id, int tenantId, AccountStatus status, String disabledReason,
                                            Instant lastLoginAt, Instant createdAt, Instant deletedAt, long version,
                                            List<UserIdentifier> identifiers) {
@@ -70,6 +78,16 @@ public final class UserAccount {
     public boolean recordLogin(Instant now) {
         if (lastLoginAt == null || Duration.between(lastLoginAt, now).compareTo(LAST_LOGIN_RESOLUTION) >= 0) {
             lastLoginAt = now;
+            return true;
+        }
+        return false;
+    }
+
+    /** @return {@code true} nếu chuyển PENDING sang ACTIVE (tài khoản đã kích hoạt thì bỏ qua). */
+    public boolean activateProvisioned() {
+        ensureNotDeleted();
+        if (status == AccountStatus.PENDING) {
+            status = AccountStatus.ACTIVE;
             return true;
         }
         return false;

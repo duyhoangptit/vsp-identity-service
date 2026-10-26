@@ -19,10 +19,33 @@ public final class AuthSession {
     private final Instant expiresAt;
     private Instant revokedAt;
     private String revokeReason;
+    private Instant lastActiveAt;
+    private Instant authenticatedAt;
+    private final String scope;
 
     public AuthSession(UUID id, int tenantId, UUID userId, String channel, String deviceRef,
                        List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt,
-                       Instant revokedAt, String revokeReason) {
+                       Instant revokedAt, String revokeReason, Instant lastActiveAt) {
+        this(id, tenantId, userId, channel, deviceRef, authMethods, authLevel, createdAt, expiresAt, revokedAt,
+                revokeReason, lastActiveAt, null);
+    }
+
+    /**
+     * @param lastActiveAt    lần refresh gần nhất; null thì coi như lúc tạo phiên
+     * @param authenticatedAt lần xác thực mạnh gần nhất (đăng nhập, step-up); null thì coi như lúc tạo phiên
+     */
+    public AuthSession(UUID id, int tenantId, UUID userId, String channel, String deviceRef,
+                       List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt,
+                       Instant revokedAt, String revokeReason, Instant lastActiveAt, Instant authenticatedAt) {
+        this(id, tenantId, userId, channel, deviceRef, authMethods, authLevel, createdAt, expiresAt, revokedAt,
+                revokeReason, lastActiveAt, authenticatedAt, null);
+    }
+
+    /** @param scope phạm vi hạn chế (vd {@code booking:self} cho webview đối tác); null là phiên đầy đủ */
+    public AuthSession(UUID id, int tenantId, UUID userId, String channel, String deviceRef,
+                       List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt,
+                       Instant revokedAt, String revokeReason, Instant lastActiveAt, Instant authenticatedAt,
+                       String scope) {
         this.id = Objects.requireNonNull(id);
         this.tenantId = tenantId;
         this.userId = Objects.requireNonNull(userId);
@@ -34,10 +57,45 @@ public final class AuthSession {
         this.expiresAt = Objects.requireNonNull(expiresAt);
         this.revokedAt = revokedAt;
         this.revokeReason = revokeReason;
+        this.lastActiveAt = lastActiveAt == null ? createdAt : lastActiveAt;
+        this.authenticatedAt = authenticatedAt == null ? createdAt : authenticatedAt;
+        this.scope = scope;
+    }
+
+    public String scope() {
+        return scope;
     }
 
     public boolean isActive(Instant now) {
         return revokedAt == null && now.isBefore(expiresAt);
+    }
+
+    /** Phiên không được dùng (refresh) quá {@code idleTimeout}. */
+    public boolean isIdle(Instant now, java.time.Duration idleTimeout) {
+        return idleTimeout != null && !now.isBefore(lastActiveAt.plus(idleTimeout));
+    }
+
+    public void touch(Instant now) {
+        if (now.isAfter(lastActiveAt)) {
+            lastActiveAt = now;
+        }
+    }
+
+    public Instant lastActiveAt() {
+        return lastActiveAt;
+    }
+
+    /** Nguồn của claim {@code auth_time}. */
+    public Instant authenticatedAt() {
+        return authenticatedAt;
+    }
+
+    /** Xác thực lại (step-up): chỉ tiến lên, cũng tính là một lần dùng phiên. */
+    public void reauthenticate(Instant now) {
+        if (now.isAfter(authenticatedAt)) {
+            authenticatedAt = now;
+        }
+        touch(now);
     }
 
     public void revoke(Instant now, String reason) {

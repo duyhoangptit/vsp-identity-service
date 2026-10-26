@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +33,9 @@ import vn.hsr.ticket.identity.staffbroker.domain.SsoState;
 import vn.hsr.ticket.identity.staffbroker.domain.SsoStorePort;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffIdentity;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfile;
+import vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi;
+import vn.hsr.ticket.identity.staffbroker.api.UserProvisionedPayload;
+import vn.hsr.ticket.identity.staffbroker.application.StaffDirectoryService;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfileRepository;
 import vn.hsr.ticket.identity.support.Fakes;
 import vn.hsr.ticket.identity.support.Wiring;
@@ -52,6 +56,8 @@ class StaffBrokerServiceTest {
     private boolean hasIdp = true;
     private LogoutSubject logoutSubject = new LogoutSubject(ISSUER, "sub-1");
     private final StaffBrokerService broker;
+    private final StaffDirectoryService directory;
+    private final UUID admin = UUID.randomUUID();
 
     StaffBrokerServiceTest() {
         FederationApi federation = new FederationApi() {
@@ -74,10 +80,20 @@ class StaffBrokerServiceTest {
             public void unlinkAll(UUID u) {
                 links.values().removeIf(u::equals);
             }
+
+            public boolean isLinked(UUID u, String p) {
+                return links.containsValue(u);
+            }
+
+            public Optional<IdpConfigView> partnerIdpConfig(String t, String c) {
+                return Optional.empty();
+            }
         };
         OidcClientPort oidc = new OidcClientPort() {
-            public String authorizationUrl(IdpConfigView idp, String redirectUri, String state, String nonce, String ch) {
-                return "https://sso.test/authorize?state=" + state + "&nonce=" + nonce + "&cc=" + ch;
+            public String authorizationUrl(IdpConfigView idp, String redirectUri, String state, String nonce, String ch,
+                                           boolean force) {
+                return "https://sso.test/authorize?state=" + state + "&nonce=" + nonce + "&cc=" + ch
+                        + (force ? "&prompt=login" : "");
             }
 
             public StaffIdentity exchange(IdpConfigView idp, String r, String code, String verifier, String nonce) {
@@ -105,14 +121,15 @@ class StaffBrokerServiceTest {
                 return Optional.ofNullable(codes.remove(c));
             }
         };
-        StaffProfileRepository profileRepo = profiles::add;
+        StaffProfileRepository profileRepo = new Fakes.MemoryStaffProfiles(profiles);
         GroupRoleMappingRepository mappings = (tenantId, groups) -> groups.contains("ops-view")
                 ? Set.of("OPS_VIEWER") : Set.of();
-        when(rbac.activeRoleCodes(any())).thenReturn(Set.of());
         var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), w.clock, Duration.ofSeconds(60));
         broker = new StaffBrokerService(TENANT, "https://id.test/callback", federation, w.accounts, rbac, w.sessions,
                 w.tokens, tenants, oidc, store, profileRepo, mappings, new Fakes.HmacCipher(), w.outbox, w.uow,
                 w.clock);
+        directory = new StaffDirectoryService(TENANT, profileRepo, w.accounts, rbac, federation, new Fakes.HmacCipher(),
+                w.outbox, w.uow, w.clock);
     }
 
     private String begin() {
@@ -136,8 +153,8 @@ class StaffBrokerServiceTest {
             assertThat(p.employeeCode()).isEqualTo("NV001");
             assertThat(p.displayNameSearch()).isEqualTo("nguyen van a");
         });
-        verify(rbac).assign(org.mockito.ArgumentMatchers.argThat(c ->
-                c.userId().equals(userId) && c.roleCode().equals("OPS_VIEWER") && c.scope().isEmpty()));
+        verify(rbac).syncGroupRoles(TENANT, userId, Set.of("OPS_VIEWER"));
+        verify(rbac).activatePendingMfa(userId);
         var session = w.sessions.listActive(userId).get(0);
         assertThat(session.authMethods()).containsExactly("fed", "mfa");
         assertThat(session.channel()).isEqualTo("BO");
@@ -178,14 +195,15 @@ class StaffBrokerServiceTest {
     }
 
     @Test
-    void dang_nhap_lai_dung_tai_khoan_cu_va_khong_cap_lai_vai_tro_da_co() {
+    void dang_nhap_lai_dung_tai_khoan_cu_va_dong_bo_vai_tro_group_moi_lan() {
         broker.completeLogin("c", begin());
-        when(rbac.activeRoleCodes(any())).thenReturn(Set.of("OPS_VIEWER"));
 
         broker.completeLogin("c", begin());
 
         assertThat(links).hasSize(1);
-        verify(rbac, org.mockito.Mockito.times(1)).assign(any());
+        verify(rbac, org.mockito.Mockito.times(2)).syncGroupRoles(TENANT, links.get(ISSUER + "|sub-1"),
+                Set.of("OPS_VIEWER"));
+        verify(rbac, never()).assign(any());
         assertThat(w.sessions.listActive(links.get(ISSUER + "|sub-1"))).hasSize(2);
     }
 
@@ -201,11 +219,14 @@ class StaffBrokerServiceTest {
     }
 
     @Test
-    void khong_co_group_thi_khong_goi_cap_vai_tro() {
-        identity = new StaffIdentity(ISSUER, "sub-2", "B", null, null, List.of(), List.of("mfa"));
+    void roi_group_thi_dong_bo_voi_tap_rong_de_thu_hoi_vai_tro_group() {
+        broker.completeLogin("c", begin());
+        UUID userId = links.get(ISSUER + "|sub-1");
+        identity = new StaffIdentity(ISSUER, "sub-1", "A", null, null, List.of(), List.of("mfa"));
 
         broker.completeLogin("c", begin());
 
+        verify(rbac).syncGroupRoles(TENANT, userId, Set.of());
         verify(rbac, never()).assign(any());
     }
 
@@ -229,5 +250,174 @@ class StaffBrokerServiceTest {
         hasIdp = false;
         assertThatThrownBy(() -> broker.beginLogin("BO"))
                 .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.DEPENDENCY_UNAVAILABLE));
+    }
+
+    // ---- tạo trước (pre-provision) và gắn ở lần SSO đầu
+
+    private UUID provision(String code, String name) {
+        return directory.provision(new StaffDirectoryApi.ProvisionStaffCommand(code, name, "OPS", admin));
+    }
+
+    @Test
+    void tao_truoc_nhan_vien_pending_chua_gan_sso_va_phat_su_kien() {
+        UUID userId = provision("nv001", "Nguyễn Văn A");
+
+        assertThat(w.accounts.findById(userId)).get().satisfies(a -> {
+            assertThat(a.status()).isEqualTo("PENDING");
+            assertThat(a.active()).isFalse();
+        });
+        assertThat(profiles).singleElement().satisfies(p -> {
+            assertThat(p.employeeCode()).isEqualTo("NV001");
+            assertThat(p.displayNameSearch()).isEqualTo("nguyen van a");
+        });
+        assertThat(w.outbox.messages).filteredOn(m -> m.topic().equals(Topics.USER_PROVISIONED)).singleElement()
+                .satisfies(m -> assertThat(m.payload())
+                        .isEqualTo(new UserProvisionedPayload(userId, admin, w.clock.instant())));
+    }
+
+    @Test
+    void tao_truoc_trung_ma_hoac_sai_du_lieu_bi_tu_choi() {
+        provision("NV001", "A");
+
+        assertThatThrownBy(() -> provision(" nv001 ", "B"))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.IDENTIFIER_EXISTS));
+        assertThatThrownBy(() -> provision("ma co dau cach", "B"))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.VALIDATION_FAILED));
+        assertThatThrownBy(() -> provision("NV002", "  "))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.VALIDATION_FAILED));
+        assertThat(profiles).hasSize(1);
+    }
+
+    @Test
+    void sso_lan_dau_cung_ma_nhan_vien_gan_vao_tai_khoan_tao_truoc_va_kich_hoat() {
+        UUID provisioned = provision("NV001", "Nguyễn Văn A");
+
+        broker.completeLogin("c", begin());
+
+        assertThat(links.get(ISSUER + "|sub-1")).isEqualTo(provisioned);
+        assertThat(w.accounts.findById(provisioned)).get().satisfies(a -> assertThat(a.active()).isTrue());
+        assertThat(profiles).singleElement().satisfies(p -> assertThat(p.userId()).isEqualTo(provisioned));
+        verify(rbac).activatePendingMfa(provisioned);
+        assertThat(w.sessions.listActive(provisioned)).hasSize(1);
+    }
+
+    @Test
+    void ma_nhan_vien_da_gan_voi_tai_khoan_sso_khac_thi_tu_choi_khong_gop() {
+        broker.completeLogin("c", begin());
+        UUID first = links.get(ISSUER + "|sub-1");
+        // Danh tính IdP mới (vd tài khoản authentik tạo lại) mang cùng mã nhân viên.
+        identity = new StaffIdentity(ISSUER, "sub-9", "Nguyễn Văn A", "NV001", "OPS", List.of(), List.of("mfa"));
+
+        assertThatThrownBy(() -> broker.completeLogin("c", begin()))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));
+        assertThat(links).containsOnlyKeys(ISSUER + "|sub-1");
+        assertThat(w.sessions.listActive(first)).hasSize(1);
+    }
+
+    @Test
+    void tim_nhan_vien_theo_ten_khong_dau_hoac_ma_va_phan_trang() {
+        provision("NV001", "Nguyễn Văn An");
+        provision("NV002", "Trần Thị Bình");
+        provision("NV003", "Lê Văn Cường");
+        when(rbac.activeRoleCodes(any())).thenReturn(Set.of("OPS_STAFF"));
+
+        var byName = directory.search("van", 0, 20);
+        assertThat(byName.total()).isEqualTo(2);
+        assertThat(byName.items()).extracting(StaffDirectoryApi.StaffSummary::displayName)
+                .containsExactly("Lê Văn Cường", "Nguyễn Văn An");
+        assertThat(byName.items().get(0)).satisfies(s -> {
+            assertThat(s.status()).isEqualTo("PENDING");
+            assertThat(s.roles()).containsExactly("OPS_STAFF");
+            assertThat(s.ssoLinked()).isFalse();
+        });
+
+        assertThat(directory.search("nv002", 0, 20).items()).extracting(StaffDirectoryApi.StaffSummary::employeeCode)
+                .containsExactly("NV002");
+        var page = directory.search(null, 1, 2);
+        assertThat(page.total()).isEqualTo(3);
+        assertThat(page.items()).hasSize(1);
+        assertThatThrownBy(() -> directory.search(null, 0, 101))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.VALIDATION_FAILED));
+    }
+
+    // ---- step-up USER_ADMIN
+
+    private static String stateOf(String url) {
+        return url.substring(url.indexOf("state=") + 6, url.indexOf("&nonce"));
+    }
+
+    private vn.hsr.ticket.identity.session.api.SessionView loggedIn() {
+        broker.completeLogin("c", begin());
+        return w.sessions.listActive(links.get(ISSUER + "|sub-1")).get(0);
+    }
+
+    private StaffIdentity reauthenticatedAt(String subject, Instant authTime) {
+        return new StaffIdentity(ISSUER, subject, "Nguyễn Văn A", "NV001", "OPS", List.of("ops-view"),
+                List.of("pwd", "mfa"), authTime);
+    }
+
+    @Test
+    void step_up_buoc_idp_dang_nhap_lai_va_chi_day_auth_time_cua_phien_hien_tai() {
+        var session = loggedIn();
+        w.clock.advance(Duration.ofMinutes(30));
+        String url = broker.beginStepUp(session.id(), session.userId());
+        assertThat(url).contains("prompt=login");
+        identity = reauthenticatedAt("sub-1", w.clock.instant());
+
+        String code = broker.completeLogin("c", stateOf(url));
+        broker.exchange(code);
+
+        var after = w.sessions.findActive(session.id()).orElseThrow();
+        assertThat(after.authenticatedAt()).isEqualTo(w.clock.instant());
+        assertThat(after.createdAt()).isEqualTo(session.createdAt());
+        assertThat(w.sessions.listActive(session.userId())).hasSize(1);
+        assertThat(w.issuer.last.authTime()).isEqualTo(w.clock.instant());
+        assertThat(w.outbox.messages).filteredOn(m -> m.topic().equals(Topics.LOGIN_SUCCEEDED))
+                .extracting(m -> ((vn.hsr.ticket.identity.auth.api.LoginSucceededPayload) m.payload()).method())
+                .containsExactly("sso", "sso-step-up");
+    }
+
+    @Test
+    void idp_khong_xac_thuc_lai_thi_tu_choi_step_up() {
+        var session = loggedIn();
+        w.clock.advance(Duration.ofMinutes(30));
+        String url = broker.beginStepUp(session.id(), session.userId());
+        // IdP bỏ qua prompt=login và trả auth_time của lần đăng nhập cũ.
+        identity = reauthenticatedAt("sub-1", session.createdAt());
+
+        assertThatThrownBy(() -> broker.completeLogin("c", stateOf(url)))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));
+        String url2 = broker.beginStepUp(session.id(), session.userId());
+        identity = reauthenticatedAt("sub-1", null);
+        assertThatThrownBy(() -> broker.completeLogin("c", stateOf(url2)))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));
+        assertThat(w.sessions.findActive(session.id()).orElseThrow().authenticatedAt()).isEqualTo(session.createdAt());
+    }
+
+    @Test
+    void xac_thuc_lai_bang_tai_khoan_khac_bi_tu_choi() {
+        var session = loggedIn();
+        identity = new StaffIdentity(ISSUER, "sub-2", "B", "NV002", null, List.of(), List.of("mfa"));
+        broker.completeLogin("c", begin());
+        String url = broker.beginStepUp(session.id(), session.userId());
+        identity = reauthenticatedAt("sub-2", w.clock.instant());
+
+        assertThatThrownBy(() -> broker.completeLogin("c", stateOf(url)))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));
+    }
+
+    @Test
+    void step_up_cho_phien_nguoi_khac_hoac_phien_da_thu_hoi_bi_tu_choi() {
+        var session = loggedIn();
+
+        assertThatThrownBy(() -> broker.beginStepUp(session.id(), UUID.randomUUID()))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));
+        String url = broker.beginStepUp(session.id(), session.userId());
+        w.sessions.revoke(session.id(), "LOGOUT");
+        identity = reauthenticatedAt("sub-1", w.clock.instant());
+        assertThatThrownBy(() -> broker.completeLogin("c", stateOf(url)))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.SESSION_REVOKED));
+        assertThatThrownBy(() -> broker.beginStepUp(session.id(), session.userId()))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.SESSION_REVOKED));
     }
 }
