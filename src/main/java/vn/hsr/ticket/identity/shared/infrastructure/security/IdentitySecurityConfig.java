@@ -86,6 +86,9 @@ public class IdentitySecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/partner-oidc/*/authorize").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/partner-oidc/*/callback",
                                 "/api/v1/auth/partner-oidc/*/register").permitAll()
+                        // Khoá thiết bị: chỉ xin challenge và đăng nhập là ẩn danh; /register* cần token.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/device-key/challenge",
+                                "/api/v1/auth/device-key/login").permitAll()
                         .requestMatchers("/t/*/.well-known/jwks.json").permitAll()
                         .requestMatchers("/backoffice/v1/auth/sso/**").permitAll()
                         // TODO: chuyển actuator sang cổng quản trị riêng; prometheus hiện mở như trước khi có security.

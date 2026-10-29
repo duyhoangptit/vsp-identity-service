@@ -73,7 +73,9 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
         vn.hsr.ticket.identity.staffbroker.infrastructure.web.AdminStaffController.class,
         vn.hsr.ticket.identity.staffbroker.infrastructure.web.StaffStepUpController.class,
         vn.hsr.ticket.identity.auth.infrastructure.web.SocialAuthController.class,
-        vn.hsr.ticket.identity.auth.infrastructure.web.PartnerOidcController.class})
+        vn.hsr.ticket.identity.auth.infrastructure.web.PartnerOidcController.class,
+        vn.hsr.ticket.identity.auth.infrastructure.web.DeviceKeyController.class,
+        vn.hsr.ticket.identity.device.infrastructure.web.MyDevicesController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
@@ -136,6 +138,10 @@ class SecurityChainTest {
     vn.hsr.ticket.identity.auth.api.SocialLoginApi social;
     @MockitoBean
     vn.hsr.ticket.identity.auth.api.PartnerLoginApi partners;
+    @MockitoBean
+    vn.hsr.ticket.identity.auth.api.DeviceKeyAuthApi deviceKeyAuth;
+    @MockitoBean
+    vn.hsr.ticket.identity.device.api.DeviceApi devices;
 
     private final UUID uid = UUID.randomUUID();
     private final UUID sid = UUID.randomUUID();
@@ -187,6 +193,36 @@ class SecurityChainTest {
         when(auth.requestLoginOtp(any())).thenReturn(new OtpIssued(Instant.now().plusSeconds(300), 60));
         mvc.perform(post("/api/v1/auth/otp/send").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"0912345678\"}")).andExpect(status().isOk());
+    }
+
+    @Test
+    void device_key_challenge_va_login_khong_can_token() throws Exception {
+        when(deviceKeyAuth.loginChallenge(any(), any())).thenReturn(
+                new vn.hsr.ticket.identity.device.api.DeviceChallengeView("c1", "n1", Instant.now().plusSeconds(120)));
+        when(deviceKeyAuth.login(any())).thenReturn(new vn.hsr.ticket.identity.auth.api.AuthResult(uid, false,
+                new vn.hsr.ticket.identity.token.api.TokenPair("a", "r", "Bearer", 900)));
+
+        mvc.perform(post("/api/v1/auth/device-key/challenge").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"credentialId\":\"cred-1\"}")).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/auth/device-key/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"challengeId\":\"c1\",\"credentialId\":\"cred-1\",\"signature\":\"s\","
+                        + "\"channel\":\"APP\"}")).andExpect(status().isOk());
+    }
+
+    @Test
+    void device_key_register_va_thiet_bi_cua_toi_can_token() throws Exception {
+        mvc.perform(post("/api/v1/auth/device-key/register/challenge")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/auth/device-key/register").contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me/devices")).andExpect(status().isUnauthorized());
+        mvc.perform(delete("/api/v1/me/devices/" + UUID.randomUUID())).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void thiet_bi_cua_toi_co_token() throws Exception {
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        mvc.perform(get("/api/v1/me/devices").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk());
     }
 
     @Test

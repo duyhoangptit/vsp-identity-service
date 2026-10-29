@@ -6,12 +6,12 @@
 
 | Nhóm | Đã có | Còn thiếu |
 |---|---|---|
-| 8.1 Công khai | `register`, `otp/send`, `otp/verify`, `login`, `mfa/verify`, `password/forgot`, `password/reset`, `refresh`, `logout`, `logout-all`, `social/nonce`, `social/{provider}/exchange`, `social/complete`, `partner-oidc/{channel}/authorize`, `/callback`, `/register`, `GET/DELETE /me/sessions`, `PUT /me/password`, `POST /me/identifiers` (+ `/otp`), JWKS | `social/{provider}/authorize` (web), `POST /me/federated/{provider}`, passkey (4), device-key (3), `step-up/verify` và `PUT /me/pin` (ví) |
+| 8.1 Công khai | `register`, `otp/send`, `otp/verify`, `login`, `mfa/verify`, `password/forgot`, `password/reset`, `refresh`, `logout`, `logout-all`, `social/nonce`, `social/{provider}/exchange`, `social/complete`, `partner-oidc/{channel}/authorize`, `/callback`, `/register`, `GET/DELETE /me/sessions`, `PUT /me/password`, `POST /me/identifiers` (+ `/otp`), `device-key/register/challenge`, `/register`, `/challenge`, `/login`, `GET/DELETE /me/devices`, JWKS | `social/{provider}/authorize` (web), `POST /me/federated/{provider}`, passkey (4), `step-up/verify` và `PUT /me/pin` (ví) |
 | 8.2 Backoffice/quản trị | SSO `login`/`callback`/`exchange`/`backchannel-logout`, `step-up`, `GET/POST /admin/users`, gán/thu hồi vai trò, `role-matrix`, `simulate`, `role-assignments` (+ `approve`/`reject`), `disable`/`enable` | `GET/PUT /admin/policies`, `POST /admin/signing-keys/rotate` |
 | 8.3 Nội bộ | `contacts`, `sessions/{sid}/revoke`, `tokens/introspect`, `authz-context` | `stepup/challenges`, `devices/{id}/binding` (đều giai đoạn ví) |
-| Sự kiện phát | `user.registered`, `user.contact_changed`, `user.disabled`, `user.provisioned`, `user.erased`, `contacts.accessed`, `credential.changed`, `auth.login_succeeded`, `auth.login_failed`, `auth.token_reuse_detected`, `session.revoked`, `role.assigned`, `role.revoked`, `notification.otp.requested` | `device.bound`/`device.revoked`, `stepup.verified`/`stepup.failed` (chờ module `device`, `stepup`) |
+| Sự kiện phát | `user.registered`, `user.contact_changed`, `user.disabled`, `user.provisioned`, `user.erased`, `contacts.accessed`, `credential.changed`, `auth.login_succeeded`, `auth.login_failed`, `auth.token_reuse_detected`, `session.revoked`, `role.assigned`, `role.revoked`, `notification.otp.requested`, `device.bound`, `device.revoked` | `stepup.verified`/`stepup.failed` (chờ module `stepup`) |
 | Sự kiện nghe | `passenger.pii.erased.v1`, `pos.shift.closed.v1` | Không còn (schema hai topic chưa chốt, mục 6) |
-| Module | `account`, `auth`, `credential`, `federation`, `mfa`, `policy`, `rbac`, `session`, `staffbroker`, `token` | `device`, `risk`, `stepup` (thư mục rỗng) |
+| Module | `account`, `auth`, `credential`, `device` (khoá thiết bị mobile; passkey chưa có), `federation`, `mfa`, `policy`, `rbac`, `session`, `staffbroker`, `token` | `risk`, `stepup` (thư mục rỗng) |
 
 Phần còn lại chủ yếu là **Đợt 3 (trước go-live)**: hạ tầng bảo mật, vận hành, policy engine và job.
 
@@ -58,8 +58,9 @@ Relay outbox cũng đang chạy trong service (`TODO(job-service)` ở `OutboxRe
 | Step-up nhân viên | Thu hồi refresh token cũ khi `exchange` cấp cặp mới cho cùng phiên; hạn 10 phút đọc từ policy |
 | Admin | Lọc danh bạ theo trạng thái/vai trò; sửa/xoá tài khoản tạo trước; audit việc xem tên nhân viên; seed `staff_group_role_mapping` (chờ tên group authentik); màn xem vai trò chờ MFA |
 | API nội bộ | Danh tính người gọi trong `identity.session.revoked.v1` (`TODO(audit)`); rate limit `introspect`, `authz-context` |
-| Xoá dữ liệu (NĐ13) | Xoá `user_device`, `credential_key`, `mfa_factor`, `mfa_recovery_code` khi các module đó ghi dữ liệu (`TODO(device)`); xoá `credential_pin` (`TODO(pin)`) |
-| Phiên | Lưu `auth_session.user_device_id`/`deviceRef` (chờ `device`); `closeOnShiftClose` đọc từ policy |
+| Xoá dữ liệu (NĐ13) | Xoá `mfa_factor`, `mfa_recovery_code` khi các module đó ghi dữ liệu; xoá `credential_pin` (`TODO(pin)`). `user_device`, `credential_key` đã xoá |
+| Phiên | Ghi `auth_session.user_device_id` cho cách đăng nhập khác ngoài khoá thiết bị (cần client gửi `platform`; phục vụ trigger `NEW_DEVICE`); `closeOnShiftClose` đọc từ policy |
+| Khoá thiết bị | Attestation App Attest/Play Integrity để nâng `acr=3` (`TODO(attestation)`); `deviceBinding` của ví |
 | Denylist | `jti` chưa có (Task 3 tuỳ chọn trong `docs/superpowers/plans/2026-10-20-token-claims-va-denylist.md`; Task 1–2 đã làm) |
 | Redis | `refresh_rotate.lua` dùng khoá khác slot: chỉ chạy Redis đơn/sentinel, không chạy cluster |
 | Đăng nhập mật khẩu | Web nhận token trong body; chuyển refresh token sang cookie `HttpOnly` khi làm web |
@@ -68,7 +69,7 @@ Relay outbox cũng đang chạy trong service (`TODO(job-service)` ở `OutboxRe
 
 | Phase | Nội dung | Phụ thuộc |
 |---|---|---|
-| 2 | Passkey (`passkey/register/options`, `/verify`, `login/options`, `/verify`), device key (`device-key/register`, `/challenge`, `/login`), module `device`, sự kiện `device.*` | `webauthn4j`, bảng `credential_key`, `user_device` |
+| 2 | Passkey (`passkey/register/options`, `/verify`, `login/options`, `/verify`; `credential_key.key_kind = WEBAUTHN`, `user_device.platform = WEB`). Device key mobile đã xong (CLAUDE.md A.5 "Khoá thiết bị") | `webauthn4j` |
 | 2 | Facebook, VNeID, TOTP, mã khôi phục, OTP qua Zalo ZNS (chỉ sửa `identity.otp.phone-channels`) | D-3, tài liệu VNeID |
 | 2–3 | Module `risk`: gom rate limit, khoá luỹ tiến, captcha theo tín hiệu, tín hiệu thiết bị/địa lý | |
 | 4 (ví) | `step-up/verify`, `PUT /me/pin`, `/internal/v1/stepup/challenges`, `/internal/v1/users/{id}/devices/{deviceId}/binding`, sự kiện `stepup.*`, migration `identity-schema-wallet-ready.sql` | D-9; internal JWT D-2 trước khi bật |

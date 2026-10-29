@@ -72,7 +72,16 @@ import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
 import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRbacRepository;
 import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleRepository;
 import vn.hsr.ticket.identity.account.api.AccountApi;
+import vn.hsr.ticket.identity.auth.api.DeviceKeyAuthApi;
+import vn.hsr.ticket.identity.auth.application.DeviceKeyAuthService;
 import vn.hsr.ticket.identity.device.api.DeviceApi;
+import vn.hsr.ticket.identity.device.application.DeviceService;
+import vn.hsr.ticket.identity.device.domain.DeviceChallengeStorePort;
+import vn.hsr.ticket.identity.device.domain.DeviceKeyVerifierPort;
+import vn.hsr.ticket.identity.device.domain.DeviceRepository;
+import vn.hsr.ticket.identity.device.infrastructure.crypto.JcaDeviceKeyVerifier;
+import vn.hsr.ticket.identity.device.infrastructure.persistence.JdbcDeviceRepository;
+import vn.hsr.ticket.identity.device.infrastructure.redis.RedisDeviceChallengeStore;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.federation.application.FederationService;
 import vn.hsr.ticket.identity.federation.domain.FederationRepository;
@@ -538,5 +547,36 @@ public class IdentityBeans {
         String redirectUri = props.partner() == null ? null : props.partner().redirectUri();
         return new PartnerLoginService(oidc, store, federation, accounts, sessions, tokens, tenants, devices, limiter,
                 outbox, uow, clock, redirectUri);
+    }
+
+    // ---- khoá gắn thiết bị (mục 7.3)
+    @Bean
+    DeviceRepository deviceRepository(JdbcClient jdbc) {
+        return new JdbcDeviceRepository(jdbc);
+    }
+
+    @Bean
+    DeviceChallengeStorePort deviceChallengeStore(StringRedisTemplate redis) {
+        return new RedisDeviceChallengeStore(redis);
+    }
+
+    @Bean
+    DeviceKeyVerifierPort deviceKeyVerifier() {
+        return new JcaDeviceKeyVerifier();
+    }
+
+    @Bean
+    DeviceApi deviceApi(DeviceRepository repository, DeviceChallengeStorePort challenges,
+                        DeviceKeyVerifierPort verifier, SessionApi sessions, OutboxPort outbox, UnitOfWorkPort uow,
+                        Clock clock) {
+        return new DeviceService(repository, challenges, verifier, sessions, outbox, uow, clock);
+    }
+
+    @Bean
+    DeviceKeyAuthApi deviceKeyAuthApi(DeviceApi devices, AccountApi accounts, SessionApi sessions, TokenApi tokens,
+                                      TenantApi tenants, DeviceTrustPort deviceTrust, RateLimiterPort limiter,
+                                      OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new DeviceKeyAuthService(devices, accounts, sessions, tokens, tenants, deviceTrust, limiter, outbox,
+                uow, clock);
     }
 }
