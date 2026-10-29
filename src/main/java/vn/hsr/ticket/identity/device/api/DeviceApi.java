@@ -19,6 +19,21 @@ public interface DeviceApi {
      */
     BoundDevice bindKey(BindDeviceKeyCommand command);
 
+    /**
+     * Challenge đăng nhập (2 phút, dùng một lần) gắn với {@code credentialId}. Luôn cấp, kể cả khi id lạ, để không lộ
+     * khoá nào tồn tại.
+     */
+    DeviceChallengeView issueLoginChallenge(String credentialId);
+
+    /**
+     * Tiêu thụ challenge rồi kiểm chữ ký {@code LOGIN}. Thành công thì cập nhật lần dùng của khoá và thiết bị.
+     *
+     * @throws vn.hsr.ticket.identity.shared.kernel.DomainException CHALLENGE_EXPIRED nếu challenge lạ, đã dùng, hết
+     *         hạn hoặc không phải challenge đăng nhập; INVALID_CREDENTIALS nếu {@code credentialId} khác challenge,
+     *         khoá hoặc thiết bị không ACTIVE, hoặc chữ ký sai
+     */
+    DeviceKeyLogin verifyLogin(String challengeId, String credentialId, String signature);
+
     /** Thiết bị ACTIVE của người dùng, dùng gần nhất trước. */
     List<DeviceView> listActive(UUID userId);
 

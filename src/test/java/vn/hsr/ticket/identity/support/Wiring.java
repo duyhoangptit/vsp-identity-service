@@ -6,6 +6,7 @@ import vn.hsr.ticket.identity.account.api.ConsentAcceptance;
 import vn.hsr.ticket.identity.account.application.AccountErasureService;
 import vn.hsr.ticket.identity.account.application.AccountService;
 import vn.hsr.ticket.identity.auth.application.AuthService;
+import vn.hsr.ticket.identity.auth.application.DeviceKeyAuthService;
 import vn.hsr.ticket.identity.auth.application.IdentifierChangeService;
 import vn.hsr.ticket.identity.credential.application.CredentialService;
 import vn.hsr.ticket.identity.device.application.DeviceService;
@@ -55,6 +56,7 @@ public final class Wiring {
     public final TokenService tokens;
     public final AuthService auth;
     public final DeviceService deviceService;
+    public final DeviceKeyAuthService deviceKeyAuth;
 
     public Wiring() {
         this(true);
@@ -79,6 +81,8 @@ public final class Wiring {
         erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, outbox, uow, clock);
         auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
         deviceService = new DeviceService(deviceRepository, deviceChallenges, new JcaDeviceKeyVerifier(), sessions,
+                outbox, uow, clock);
+        deviceKeyAuth = new DeviceKeyAuthService(deviceService, accounts, sessions, tokens, tenants, devices, limiter,
                 outbox, uow, clock);
     }
 }

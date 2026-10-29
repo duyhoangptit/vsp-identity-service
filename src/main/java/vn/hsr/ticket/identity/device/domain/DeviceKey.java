@@ -22,6 +22,11 @@ public record DeviceKey(UUID id, int tenantId, UUID userId, UUID userDeviceId, K
         return status == Status.ACTIVE;
     }
 
+    public DeviceKey used(Instant at) {
+        return new DeviceKey(id, tenantId, userId, userDeviceId, kind, credentialId, publicKey, coseAlg, status,
+                createdAt, at);
+    }
+
     public DeviceKey revoked() {
         return new DeviceKey(id, tenantId, userId, userDeviceId, kind, credentialId, publicKey, coseAlg,
                 Status.REVOKED, createdAt, lastUsedAt);

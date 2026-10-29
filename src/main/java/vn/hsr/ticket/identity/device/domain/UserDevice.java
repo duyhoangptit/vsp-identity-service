@@ -22,6 +22,11 @@ public record UserDevice(UUID id, int tenantId, UUID userId, DevicePlatform plat
         return new UserDevice(id, tenantId, userId, newPlatform, deviceHash, newName, Status.ACTIVE, firstSeenAt, at);
     }
 
+    /** Thiết bị vừa đăng nhập bằng khoá: chỉ đẩy lần dùng gần nhất. */
+    public UserDevice touched(Instant at) {
+        return new UserDevice(id, tenantId, userId, platform, deviceHash, deviceName, status, firstSeenAt, at);
+    }
+
     public UserDevice revoked() {
         return new UserDevice(id, tenantId, userId, platform, deviceHash, deviceName, Status.REVOKED, firstSeenAt,
                 lastSeenAt);

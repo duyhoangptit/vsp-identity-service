@@ -3,6 +3,7 @@ package vn.hsr.ticket.identity.auth.application;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.UUID;
 import vn.hsr.ticket.identity.account.api.AccountApi;
 import vn.hsr.ticket.identity.account.api.AccountView;
 import vn.hsr.ticket.identity.auth.api.AuthResult;
@@ -55,9 +56,17 @@ final class LoginSessions {
     AuthResult start(AccountView account, TenantView tenant, String channel, String deviceRef, String requestId,
                      boolean newUser, List<String> amr, int authLevel, String acr, boolean trustDevice,
                      String scope) {
+        return start(account, tenant, channel, deviceRef, requestId, newUser, amr, authLevel, acr, trustDevice, scope,
+                null);
+    }
+
+    /** @param userDeviceId thiết bị đã gắn khoá mở phiên này (đăng nhập bằng khoá thiết bị); null nếu không có */
+    AuthResult start(AccountView account, TenantView tenant, String channel, String deviceRef, String requestId,
+                     boolean newUser, List<String> amr, int authLevel, String acr, boolean trustDevice,
+                     String scope, UUID userDeviceId) {
         // Token refresh ghi Redis trong transaction; DB rollback thì token mồ côi chỉ dẫn tới SESSION_REVOKED.
         SessionView session = sessions.open(new OpenSessionCommand(account.id(), tenant.id(), channel, deviceRef,
-                amr, authLevel, CUSTOMER_SESSION, scope));
+                amr, authLevel, CUSTOMER_SESSION, scope, userDeviceId));
         TokenPair pair = tokens.issue(session, acr);
         // Ghi Redis trong transaction; DB rollback thì token mồ côi không bao giờ tới tay client.
         String deviceTrustToken = trustDevice ? devices.issue(account.id(), DEVICE_TRUST_TTL) : null;

@@ -20,6 +20,7 @@ import vn.hsr.ticket.identity.device.api.BoundDevice;
 import vn.hsr.ticket.identity.device.api.DeviceApi;
 import vn.hsr.ticket.identity.device.api.DeviceBoundPayload;
 import vn.hsr.ticket.identity.device.api.DeviceChallengeView;
+import vn.hsr.ticket.identity.device.api.DeviceKeyLogin;
 import vn.hsr.ticket.identity.device.api.DeviceRevokedPayload;
 import vn.hsr.ticket.identity.device.api.DeviceView;
 import vn.hsr.ticket.identity.device.domain.DeviceChallenge;
@@ -40,9 +41,9 @@ import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
 /**
  * Khoá gắn thiết bị (CLAUDE.md mục 7.3): gắn khoá EC P-256 sau khi app chứng minh giữ private key bằng chữ ký trên
  * challenge đăng ký, liệt kê và gỡ thiết bị. Mỗi thiết bị tối đa một khoá ACTIVE, mỗi người dùng tối đa
- * {@link #MAX_DEVICES} thiết bị có khoá. Đăng nhập bằng khoá ở {@code DeviceKeyAuthService}.
- * Điều kiện token được phép gắn khoá (realm khách, {@code amr} có {@code otp}, {@code auth_time} ≤ 10 phút) do tầng web
- * kiểm trước khi gọi.
+ * {@link #MAX_DEVICES} thiết bị có khoá. Module này chỉ kiểm challenge và chữ ký; điều kiện token được phép gắn khoá
+ * (realm khách, {@code amr} có {@code otp}, {@code auth_time} ≤ 10 phút) và việc mở phiên khi đăng nhập bằng khoá do
+ * {@code auth.application.DeviceKeyAuthService} đảm nhận.
  */
 public class DeviceService implements DeviceApi {
 
@@ -159,6 +160,46 @@ public class DeviceService implements DeviceApi {
     }
 
     @Override
+    public DeviceChallengeView issueLoginChallenge(String credentialId) {
+        if (credentialId == null || credentialId.isBlank()) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED);
+        }
+        // Không tra khoá ở đây: id lạ cũng nhận challenge, chỉ bước đăng nhập mới từ chối.
+        String challengeId = random(32);
+        String nonce = random(32);
+        challenges.put(challengeId, new DeviceChallenge(DeviceKeyMessage.Purpose.LOGIN, null, null, credentialId,
+                nonce), CHALLENGE_TTL);
+        return new DeviceChallengeView(challengeId, nonce, clock.instant().plus(CHALLENGE_TTL));
+    }
+
+    @Override
+    public DeviceKeyLogin verifyLogin(String challengeId, String credentialId, String signature) {
+        // Tiêu thụ challenge trước mọi kiểm tra khác: chữ ký sai cũng làm mất challenge (chống dò).
+        DeviceChallenge challenge = challengeId == null ? null : challenges.take(challengeId).orElse(null);
+        if (challenge == null || challenge.purpose() != DeviceKeyMessage.Purpose.LOGIN) {
+            throw new DomainException(IdentityError.CHALLENGE_EXPIRED);
+        }
+        if (!Objects.equals(challenge.credentialId(), credentialId)) {
+            throw new DomainException(IdentityError.INVALID_CREDENTIALS);
+        }
+        DeviceKey key = repository.findKeyByCredentialId(credentialId).filter(DeviceKey::isActive)
+                .orElseThrow(() -> new DomainException(IdentityError.INVALID_CREDENTIALS));
+        UserDevice device = repository.findDevice(key.userDeviceId()).filter(UserDevice::isActive)
+                .orElseThrow(() -> new DomainException(IdentityError.INVALID_CREDENTIALS));
+        byte[] sig = decodeOrNull(signature);
+        byte[] message = DeviceKeyMessage.of(DeviceKeyMessage.Purpose.LOGIN, challengeId, challenge.nonce());
+        if (sig == null || !verifier.verify(key.publicKey(), message, sig)) {
+            throw new DomainException(IdentityError.INVALID_CREDENTIALS);
+        }
+        Instant now = clock.instant();
+        unitOfWork.run(() -> {
+            repository.saveKey(key.used(now));
+            repository.saveDevice(device.touched(now));
+        });
+        return new DeviceKeyLogin(key.userId(), key.tenantId(), device.id());
+    }
+
+    @Override
     public List<DeviceView> listActive(UUID userId) {
         Set<UUID> keyed = repository.findActiveKeys(userId).stream().map(DeviceKey::userDeviceId)
                 .collect(Collectors.toSet());
@@ -214,6 +255,18 @@ public class DeviceService implements DeviceApi {
             return Base64.getUrlDecoder().decode(value);
         } catch (IllegalArgumentException e) {
             throw new DomainException(IdentityError.VALIDATION_FAILED);
+        }
+    }
+
+    /** Chữ ký hỏng ở bước đăng nhập là sai thông tin đăng nhập, không phải lỗi dữ liệu. */
+    private static byte[] decodeOrNull(String value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return Base64.getUrlDecoder().decode(value);
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 
