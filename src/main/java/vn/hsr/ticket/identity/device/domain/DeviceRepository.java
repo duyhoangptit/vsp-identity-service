@@ -1,5 +1,6 @@
 package vn.hsr.ticket.identity.device.domain;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +26,15 @@ public interface DeviceRepository {
 
     /** Thêm hoặc cập nhật theo {@code id}. */
     void saveKey(DeviceKey key);
+
+    /**
+     * Ghi lần dùng khoá (chỉ tiến lên) nếu khoá còn ACTIVE. Không ghi đè cả dòng như {@link #saveKey}: lượt gỡ thiết bị
+     * chen giữa lúc đọc và lúc ghi không bị đưa ngược về ACTIVE. Trả {@code false} nếu khoá không còn ACTIVE.
+     */
+    boolean touchKey(UUID keyId, Instant at);
+
+    /** Như {@link #touchKey} cho {@code last_seen_at} của thiết bị. */
+    boolean touchDevice(UUID deviceId, Instant at);
 
     /** Xoá thật mọi khoá rồi mọi thiết bị của người dùng (NĐ13). Idempotent. */
     void deleteAll(UUID userId);

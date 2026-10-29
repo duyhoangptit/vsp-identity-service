@@ -101,6 +101,36 @@ class DeviceKeyLoginTest {
         assertThat(events).hasSize((int) before + 1);
         assertThat(((LoginSucceededPayload) events.get(events.size() - 1).payload()).method()).isEqualTo("devkey");
         assertThat(w.deviceRepository.keysOf(userId).get(0).lastUsedAt()).isEqualTo(w.clock.instant());
+        assertThat(w.deviceRepository.findDevice(bound.deviceId()).orElseThrow().lastSeenAt())
+                .isEqualTo(w.clock.instant());
+    }
+
+    @Test
+    void thiet_bi_bi_go_giua_doc_va_ghi_khong_song_lai() {
+        var key = TestDeviceKeys.generate();
+        BoundDevice bound = bind(key, "install-1");
+        var challenge = w.deviceKeyAuth.loginChallenge(bound.credentialId(), IP);
+        // Người dùng gỡ thiết bị ngay sau khi verifyLogin đọc khoá ACTIVE, trước khi ghi "đã dùng".
+        w.deviceRepository.beforeTouch(() -> w.deviceService.revoke(userId, bound.deviceId()));
+
+        expectError(() -> login(challenge.challengeId(), bound.credentialId(), signLogin(key, challenge)),
+                IdentityError.INVALID_CREDENTIALS);
+
+        assertThat(w.deviceService.listActive(userId)).isEmpty();
+        assertThat(w.deviceRepository.findDevice(bound.deviceId()).orElseThrow().isActive()).isFalse();
+        assertThat(w.deviceRepository.findKeyByCredentialId(bound.credentialId()).orElseThrow().isActive()).isFalse();
+    }
+
+    @Test
+    void dang_nhap_realm_nhan_vien_bang_khoa_khach_bi_tu_choi() {
+        var key = TestDeviceKeys.generate();
+        BoundDevice bound = bind(key, "install-1");
+        var challenge = w.deviceKeyAuth.loginChallenge(bound.credentialId(), IP);
+
+        expectError(() -> w.deviceKeyAuth.login(new DeviceKeyLoginCommand("STAFF", challenge.challengeId(),
+                bound.credentialId(), signLogin(key, challenge), "APP", IP, "req-2")),
+                IdentityError.INVALID_CREDENTIALS);
+        assertThat(w.deviceRepository.keysOf(userId).get(0).lastUsedAt()).isNull();
     }
 
     @Test
@@ -188,6 +218,8 @@ class DeviceKeyLoginTest {
 
         expectError(() -> login(challenge.challengeId(), bound.credentialId(), signLogin(key, challenge)),
                 IdentityError.ACCOUNT_LOCKED);
+        // Đăng nhập không thành thì không ghi dấu "đã dùng" lên khoá và thiết bị.
+        assertThat(w.deviceRepository.keysOf(userId).get(0).lastUsedAt()).isNull();
     }
 
     @Test
@@ -212,6 +244,12 @@ class DeviceKeyLoginTest {
         var key = TestDeviceKeys.generate();
         expectError(() -> w.deviceKeyAuth.bind(new DeviceKeyBindCommand(caller(List.of("pwd"), authTime, null),
                 "bat-ky", "install-1", DevicePlatform.IOS, null, key.spkiB64(), "AA")), IdentityError.FORBIDDEN);
+        // Token realm nhân viên (đủ otp, xác thực gần đây, không scope) cũng không được gắn khoá.
+        var staff = new DeviceKeyBindCommand.Caller(userId, sid, "STAFF", List.of("otp"), authTime, null);
+        expectError(() -> w.deviceKeyAuth.registrationChallenge(staff), IdentityError.FORBIDDEN);
+        expectError(() -> w.deviceKeyAuth.bind(new DeviceKeyBindCommand(staff, "bat-ky", "install-1",
+                DevicePlatform.IOS, null, key.spkiB64(), "AA")), IdentityError.FORBIDDEN);
+        assertThat(w.deviceRepository.devicesOf(userId)).isEmpty();
     }
 
     @Test

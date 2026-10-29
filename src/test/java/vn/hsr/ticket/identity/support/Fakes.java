@@ -633,6 +633,33 @@ public final class Fakes {
         private final Map<UUID, UserDevice> devices = new java.util.LinkedHashMap<>();
         private final Map<UUID, DeviceKey> keys = new java.util.LinkedHashMap<>();
         private boolean failDelete;
+        private Runnable beforeTouch;
+
+        private Map<UUID, UserDevice> snapshotDevices;
+        private Map<UUID, DeviceKey> snapshotKeys;
+
+        /**
+         * Chạy {@code hook} một lần ngay trước lần ghi "đã dùng" kế tiếp, để mô phỏng gỡ thiết bị chen giữa đọc và
+         * ghi. Hook đóng vai một transaction khác đã commit: thay đổi của nó lên kho thiết bị được giữ lại cả khi
+         * transaction đang chạy rollback.
+         */
+        public void beforeTouch(Runnable hook) {
+            this.beforeTouch = hook;
+        }
+
+        private void fireBeforeTouch() {
+            Runnable hook = beforeTouch;
+            beforeTouch = null;
+            if (hook != null) {
+                hook.run();
+                if (snapshotDevices != null) {
+                    snapshotDevices.clear();
+                    snapshotDevices.putAll(devices);
+                    snapshotKeys.clear();
+                    snapshotKeys.putAll(keys);
+                }
+            }
+        }
 
         public List<UserDevice> devicesOf(UUID userId) {
             return devices.values().stream().filter(d -> d.userId().equals(userId)).toList();
@@ -679,6 +706,28 @@ public final class Fakes {
             keys.put(key.id(), key);
         }
 
+        @Override
+        public boolean touchKey(UUID keyId, Instant at) {
+            fireBeforeTouch();
+            DeviceKey key = keys.get(keyId);
+            if (key == null || !key.isActive()) {
+                return false;
+            }
+            Instant last = key.lastUsedAt();
+            keys.put(keyId, key.used(last != null && last.isAfter(at) ? last : at));
+            return true;
+        }
+
+        @Override
+        public boolean touchDevice(UUID deviceId, Instant at) {
+            UserDevice device = devices.get(deviceId);
+            if (device == null || !device.isActive()) {
+                return false;
+            }
+            devices.put(deviceId, device.touched(device.lastSeenAt().isAfter(at) ? device.lastSeenAt() : at));
+            return true;
+        }
+
         /** Lần xoá kế tiếp ném lỗi, để thử rollback. */
         public void failOnDelete() {
             this.failDelete = true;
@@ -698,6 +747,8 @@ public final class Fakes {
         public Runnable snapshot() {
             Map<UUID, UserDevice> deviceCopy = new java.util.LinkedHashMap<>(devices);
             Map<UUID, DeviceKey> keyCopy = new java.util.LinkedHashMap<>(keys);
+            snapshotDevices = deviceCopy;
+            snapshotKeys = keyCopy;
             return () -> {
                 devices.clear();
                 devices.putAll(deviceCopy);

@@ -108,18 +108,22 @@ public class DeviceKeyAuthService implements DeviceKeyAuthApi {
     public AuthResult login(DeviceKeyLoginCommand c) {
         limitByIp(c.ipAddress());
         TenantView tenant = tenants.requireByCode(c.tenantCode());
-        DeviceKeyLogin verified = devices.verifyLogin(c.challengeId(), c.credentialId(), c.signature());
-        if (verified.tenantId() != tenant.id()) {
-            throw new DomainException(IdentityError.INVALID_CREDENTIALS);
-        }
-        AccountView account = accounts.findById(verified.userId())
-                .orElseThrow(() -> new DomainException(IdentityError.INVALID_CREDENTIALS));
-        // Chỉ lộ trạng thái tài khoản sau khi chữ ký đúng.
-        if (!account.active()) {
-            throw new DomainException(IdentityError.ACCOUNT_LOCKED);
-        }
-        return unitOfWork.execute(() -> loginSessions.start(account, tenant, c.channel(), null, c.requestId(), false,
-                List.of("devkey"), AUTH_LEVEL, ACR_DEVICE_KEY, false, null, verified.userDeviceId()));
+        // Một transaction cho dấu "đã dùng" của khoá và phiên: sai realm, tài khoản khoá hay lỗi mở phiên đều rollback
+        // lần ghi lên khoá và thiết bị.
+        return unitOfWork.execute(() -> {
+            DeviceKeyLogin verified = devices.verifyLogin(c.challengeId(), c.credentialId(), c.signature());
+            if (verified.tenantId() != tenant.id()) {
+                throw new DomainException(IdentityError.INVALID_CREDENTIALS);
+            }
+            AccountView account = accounts.findById(verified.userId())
+                    .orElseThrow(() -> new DomainException(IdentityError.INVALID_CREDENTIALS));
+            // Chỉ lộ trạng thái tài khoản sau khi chữ ký đúng.
+            if (!account.active()) {
+                throw new DomainException(IdentityError.ACCOUNT_LOCKED);
+            }
+            return loginSessions.start(account, tenant, c.channel(), null, c.requestId(), false, List.of("devkey"),
+                    AUTH_LEVEL, ACR_DEVICE_KEY, false, null, verified.userDeviceId());
+        });
     }
 
     /** Dùng chung cho {@code /challenge} và {@code /login}: dò chữ ký tốn một lượt ở mỗi bước. */

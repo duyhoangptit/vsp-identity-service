@@ -152,10 +152,18 @@ class DeviceBindingTest {
     @Test
     void qua_5_thiet_bi_thu_hoi_thiet_bi_cu_nhat() {
         List<BoundDevice> bound = new ArrayList<>();
+        UUID firstDeviceSid = null;
         for (int i = 1; i <= 6; i++) {
+            if (i == 6) {
+                // Phiên mở bằng thiết bị cũ nhất phải bị chặn khi thiết bị đó bị thu hồi vì vượt giới hạn.
+                firstDeviceSid = w.sessions.open(new OpenSessionCommand(userId, 1, "APP", "install-1",
+                        List.of("devkey"), 2, Duration.ofDays(30), null, bound.get(0).deviceId())).id();
+            }
             bound.add(bind(TestDeviceKeys.generate(), "install-" + i));
             w.clock.advance(Duration.ofMinutes(1));
         }
+        assertThat(w.denylist.isSessionDenied(firstDeviceSid)).isTrue();
+        assertThat(w.denylist.isSessionDenied(sid)).isFalse();
 
         var active = w.deviceService.listActive(userId);
         assertThat(active).hasSize(5);

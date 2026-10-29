@@ -43,7 +43,8 @@ import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
  * challenge đăng ký, liệt kê và gỡ thiết bị. Mỗi thiết bị tối đa một khoá ACTIVE, mỗi người dùng tối đa
  * {@link #MAX_DEVICES} thiết bị có khoá. Module này chỉ kiểm challenge và chữ ký; điều kiện token được phép gắn khoá
  * (realm khách, {@code amr} có {@code otp}, {@code auth_time} ≤ 10 phút) và việc mở phiên khi đăng nhập bằng khoá do
- * {@code auth.application.DeviceKeyAuthService} đảm nhận.
+ * {@code auth.application.DeviceKeyAuthService} đảm nhận. Denylist {@code sid} ghi vào Redis khi gỡ thiết bị (kể cả
+ * thu hồi vì vượt giới hạn) không rollback được nếu transaction DB lỗi: các phiên đó chỉ bị chặn sớm (an toàn).
  */
 public class DeviceService implements DeviceApi {
 
@@ -192,9 +193,12 @@ public class DeviceService implements DeviceApi {
             throw new DomainException(IdentityError.INVALID_CREDENTIALS);
         }
         Instant now = clock.instant();
+        // Ghi có điều kiện ACTIVE (không ghi đè cả dòng): thiết bị bị gỡ chen giữa lúc đọc và lúc ghi thì đăng nhập
+        // thất bại thay vì làm thiết bị sống lại. Gọi trong transaction của người gọi thì rollback cùng nó.
         unitOfWork.run(() -> {
-            repository.saveKey(key.used(now));
-            repository.saveDevice(device.touched(now));
+            if (!repository.touchKey(key.id(), now) || !repository.touchDevice(device.id(), now)) {
+                throw new DomainException(IdentityError.INVALID_CREDENTIALS);
+            }
         });
         return new DeviceKeyLogin(key.userId(), key.tenantId(), device.id());
     }

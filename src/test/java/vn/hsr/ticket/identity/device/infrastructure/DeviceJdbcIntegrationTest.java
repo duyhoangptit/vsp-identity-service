@@ -22,6 +22,8 @@ import vn.hsr.ticket.identity.device.domain.UserDevice;
 import vn.hsr.ticket.identity.device.infrastructure.persistence.JdbcDeviceRepository;
 import vn.hsr.ticket.identity.session.domain.AuthSession;
 import vn.hsr.ticket.identity.session.infrastructure.persistence.JdbcSessionRepository;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 
 /** {@code user_device} và {@code credential_key} trên PG16 thật, kể cả chỉ mục một khoá ACTIVE mỗi thiết bị. */
 @Testcontainers
@@ -114,7 +116,8 @@ class DeviceJdbcIntegrationTest {
         key(device(userId, (byte) 1), cred);
         UserDevice other = device(userId, (byte) 2);
 
-        assertThatThrownBy(() -> key(other, cred)).isInstanceOf(DataIntegrityViolationException.class);
+        // Hai lượt gắn song song: trả 409 IDN-4091 thay vì 500.
+        expectIdentifierExists(() -> key(other, cred));
     }
 
     @Test
@@ -122,7 +125,47 @@ class DeviceJdbcIntegrationTest {
         UserDevice d = device(user(), (byte) 1);
         key(d, credentialId());
 
-        assertThatThrownBy(() -> key(d, credentialId())).isInstanceOf(DataIntegrityViolationException.class);
+        expectIdentifierExists(() -> key(d, credentialId()));
+    }
+
+    @Test
+    void trung_thiet_bi_cung_nguoi_dung_tra_4091() {
+        UUID userId = user();
+        device(userId, (byte) 1);
+
+        expectIdentifierExists(() -> device(userId, (byte) 1));
+    }
+
+    @Test
+    void ghi_lan_dung_chi_khi_con_active() {
+        UserDevice d = device(user(), (byte) 1);
+        DeviceKey k = key(d, credentialId());
+
+        assertThat(repo.touchKey(k.id(), T0.plusSeconds(10))).isTrue();
+        assertThat(repo.touchDevice(d.id(), T0.plusSeconds(10))).isTrue();
+        // Mốc chỉ tiến lên.
+        assertThat(repo.touchKey(k.id(), T0.plusSeconds(5))).isTrue();
+        assertThat(repo.findKeyByCredentialId(k.credentialId()).orElseThrow().lastUsedAt())
+                .isEqualTo(T0.plusSeconds(10));
+        assertThat(repo.findDevice(d.id()).orElseThrow().lastSeenAt()).isEqualTo(T0.plusSeconds(10));
+
+        repo.saveKey(repo.findKeyByCredentialId(k.credentialId()).orElseThrow().revoked());
+        repo.saveDevice(repo.findDevice(d.id()).orElseThrow().revoked());
+        assertThat(repo.touchKey(k.id(), T0.plusSeconds(20))).isFalse();
+        assertThat(repo.touchDevice(d.id(), T0.plusSeconds(20))).isFalse();
+        assertThat(repo.touchKey(UUID.randomUUID(), T0)).isFalse();
+
+        DeviceKey keyAfter = repo.findKeyByCredentialId(k.credentialId()).orElseThrow();
+        assertThat(keyAfter.status()).isEqualTo(DeviceKey.Status.REVOKED);
+        assertThat(keyAfter.lastUsedAt()).isEqualTo(T0.plusSeconds(10));
+        UserDevice deviceAfter = repo.findDevice(d.id()).orElseThrow();
+        assertThat(deviceAfter.status()).isEqualTo(UserDevice.Status.REVOKED);
+        assertThat(deviceAfter.lastSeenAt()).isEqualTo(T0.plusSeconds(10));
+    }
+
+    private static void expectIdentifierExists(Runnable action) {
+        assertThatThrownBy(action::run).isInstanceOfSatisfying(DomainException.class,
+                e -> assertThat(e.error()).isEqualTo(IdentityError.IDENTIFIER_EXISTS));
     }
 
     @Test

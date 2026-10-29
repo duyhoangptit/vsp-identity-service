@@ -8,16 +8,20 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import vn.hsr.ticket.identity.device.api.DevicePlatform;
 import vn.hsr.ticket.identity.device.domain.DeviceKey;
 import vn.hsr.ticket.identity.device.domain.DeviceRepository;
 import vn.hsr.ticket.identity.device.domain.UserDevice;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 
 /**
  * {@code user_device} và {@code credential_key}. {@code credentialId} ở domain là base64url, DB lưu bytea.
  * Khoá {@code DEVICE_KEY} ACTIVE duy nhất theo thiết bị do chỉ mục {@code uq_credential_key_user_device_id_active}
- * bảo vệ: use case phải lưu khoá cũ ở trạng thái REVOKED trước khi thêm khoá mới.
+ * bảo vệ: use case phải lưu khoá cũ ở trạng thái REVOKED trước khi thêm khoá mới. Hai lượt gắn song song đụng chỉ mục
+ * duy nhất thì trả {@code IDN-4091} thay vì 500.
  */
 public class JdbcDeviceRepository implements DeviceRepository {
 
@@ -49,6 +53,14 @@ public class JdbcDeviceRepository implements DeviceRepository {
 
     @Override
     public void saveDevice(UserDevice d) {
+        try {
+            upsertDevice(d);
+        } catch (DuplicateKeyException e) {
+            throw new DomainException(IdentityError.IDENTIFIER_EXISTS, "Thiết bị đang được gắn khoá ở yêu cầu khác");
+        }
+    }
+
+    private void upsertDevice(UserDevice d) {
         jdbc.sql("""
                 INSERT INTO identity.user_device (id, tenant_id, user_id, platform_code, device_hash, device_name,
                                                   status, first_seen_at, last_seen_at)
@@ -87,6 +99,14 @@ public class JdbcDeviceRepository implements DeviceRepository {
 
     @Override
     public void saveKey(DeviceKey k) {
+        try {
+            upsertKey(k);
+        } catch (DuplicateKeyException e) {
+            throw new DomainException(IdentityError.IDENTIFIER_EXISTS, "Thiết bị đang được gắn khoá ở yêu cầu khác");
+        }
+    }
+
+    private void upsertKey(DeviceKey k) {
         jdbc.sql("""
                 INSERT INTO identity.credential_key (id, tenant_id, user_id, user_device_id, key_kind, credential_id,
                                                      public_key, cose_alg, status, created_at, last_used_at)
@@ -101,6 +121,22 @@ public class JdbcDeviceRepository implements DeviceRepository {
                 .param("alg", k.coseAlg()).param("status", k.status().name())
                 .param("createdAt", Timestamp.from(k.createdAt()))
                 .param("lastUsed", k.lastUsedAt() == null ? null : Timestamp.from(k.lastUsedAt())).update();
+    }
+
+    @Override
+    public boolean touchKey(UUID keyId, Instant at) {
+        return jdbc.sql("""
+                UPDATE identity.credential_key SET last_used_at = GREATEST(COALESCE(last_used_at, :at), :at)
+                WHERE id = :id AND status = 'ACTIVE'
+                """).param("id", keyId).param("at", Timestamp.from(at)).update() == 1;
+    }
+
+    @Override
+    public boolean touchDevice(UUID deviceId, Instant at) {
+        return jdbc.sql("""
+                UPDATE identity.user_device SET last_seen_at = GREATEST(COALESCE(last_seen_at, :at), :at)
+                WHERE id = :id AND status = 'ACTIVE'
+                """).param("id", deviceId).param("at", Timestamp.from(at)).update() == 1;
     }
 
     @Override
