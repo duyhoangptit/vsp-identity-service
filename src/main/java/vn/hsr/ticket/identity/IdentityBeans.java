@@ -72,6 +72,7 @@ import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
 import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRbacRepository;
 import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleRepository;
 import vn.hsr.ticket.identity.account.api.AccountApi;
+import vn.hsr.ticket.identity.device.api.DeviceApi;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.federation.application.FederationService;
 import vn.hsr.ticket.identity.federation.domain.FederationRepository;
@@ -191,9 +192,9 @@ public class IdentityBeans {
 
     @Bean
     AccountErasureApi accountErasureApi(UserAccountRepository repository, CredentialApi credentials,
-                                        FederationApi federation, SessionApi sessions, OutboxPort outbox,
-                                        UnitOfWorkPort uow, Clock clock) {
-        return new AccountErasureService(repository, credentials, federation, sessions, outbox, uow, clock);
+                                        FederationApi federation, SessionApi sessions, DeviceApi devices,
+                                        OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new AccountErasureService(repository, credentials, federation, sessions, devices, outbox, uow, clock);
     }
 
     // TODO(deployment-profile): consumer này thuộc identity-admin (mục 3.1).

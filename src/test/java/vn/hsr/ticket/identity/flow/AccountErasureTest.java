@@ -13,10 +13,14 @@ import vn.hsr.ticket.identity.auth.api.OtpLoginCommand;
 import vn.hsr.ticket.identity.auth.api.PasswordLoginCommand;
 import vn.hsr.ticket.identity.auth.api.RegisterCommand;
 import vn.hsr.ticket.identity.auth.api.RequestOtpCommand;
+import vn.hsr.ticket.identity.device.api.DevicePlatform;
+import vn.hsr.ticket.identity.device.api.BindDeviceKeyCommand;
+import vn.hsr.ticket.identity.device.domain.DeviceKeyMessage;
 import vn.hsr.ticket.identity.session.api.SessionRevokedPayload;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import vn.hsr.ticket.identity.shared.kernel.Topics;
+import vn.hsr.ticket.identity.support.TestDeviceKeys;
 import vn.hsr.ticket.identity.support.Wiring;
 
 class AccountErasureTest {
@@ -32,6 +36,18 @@ class AccountErasureTest {
                 "1.2.3.4", "req-1", Wiring.requiredConsents(), PASSWORD)).userId();
         w.clock.advance(Duration.ofMinutes(2));
         return id;
+    }
+
+    /** Gắn một khoá thiết bị cho người dùng đang đăng nhập (phiên vừa mở lúc đăng ký). */
+    private void ganKhoa(UUID userId) {
+        UUID sid = w.issuer.last.sessionId();
+        var key = TestDeviceKeys.generate();
+        var challenge = w.deviceService.issueRegistrationChallenge(userId, sid);
+        byte[] signature = key.sign(DeviceKeyMessage.of(DeviceKeyMessage.Purpose.REGISTER, challenge.challengeId(),
+                challenge.nonce()));
+        w.deviceService.bindKey(new BindDeviceKeyCommand(userId, 1, sid, challenge.challengeId(), "install-1",
+                DevicePlatform.IOS, "iPhone của An", key.spkiB64(),
+                java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(signature)));
     }
 
     private static IdentityError code(Throwable t) {
@@ -89,5 +105,32 @@ class AccountErasureTest {
         assertThat(w.erasure.erase(UUID.randomUUID())).isEqualTo(ErasureOutcome.NOT_FOUND);
 
         assertThat(w.outbox.count(Topics.USER_ERASED)).isZero();
+    }
+
+    @Test
+    void xoa_du_lieu_xoa_thiet_bi_va_khoa() {
+        UUID userId = register();
+        ganKhoa(userId);
+        assertThat(w.deviceRepository.keysOf(userId)).hasSize(1);
+
+        w.erasure.erase(userId);
+
+        assertThat(w.deviceService.listActive(userId)).isEmpty();
+        assertThat(w.deviceRepository.devicesOf(userId)).isEmpty();
+        assertThat(w.deviceRepository.keysOf(userId)).isEmpty();
+    }
+
+    @Test
+    void xoa_du_lieu_loi_thiet_bi_thi_rollback_het() {
+        UUID userId = register();
+        ganKhoa(userId);
+        w.deviceRepository.failOnDelete();
+
+        assertThatThrownBy(() -> w.erasure.erase(userId)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(w.accountRepository.findById(userId).orElseThrow().status()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(w.sessions.listActive(userId)).isNotEmpty();
+        assertThat(w.outbox.count(Topics.USER_ERASED)).isZero();
+        assertThat(w.deviceRepository.keysOf(userId)).hasSize(1);
     }
 }

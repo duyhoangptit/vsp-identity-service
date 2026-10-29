@@ -78,10 +78,11 @@ public final class Wiring {
                 uow, clock);
         credentials = new CredentialService(credentialRepository, hasher, throttle, uow, clock, 2);
         identifierChange = new IdentifierChangeService(accounts, otp, limiter, clock);
-        erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, outbox, uow, clock);
         auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
         deviceService = new DeviceService(deviceRepository, deviceChallenges, new JcaDeviceKeyVerifier(), sessions,
                 outbox, uow, clock);
+        erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, deviceService, outbox,
+                uow, clock);
         deviceKeyAuth = new DeviceKeyAuthService(deviceService, accounts, sessions, tokens, tenants, devices, limiter,
                 outbox, uow, clock);
     }

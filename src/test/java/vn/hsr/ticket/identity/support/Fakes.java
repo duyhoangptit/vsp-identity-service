@@ -18,6 +18,7 @@ import javax.crypto.spec.SecretKeySpec;
 import vn.hsr.ticket.identity.account.domain.IdentifierType;
 import vn.hsr.ticket.identity.account.domain.UserAccount;
 import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
+import vn.hsr.ticket.identity.account.domain.UserIdentifier;
 import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
 import vn.hsr.ticket.identity.device.domain.DeviceChallenge;
 import vn.hsr.ticket.identity.device.domain.DeviceChallengeStorePort;
@@ -295,7 +296,12 @@ public final class Fakes {
 
         @Override
         public Runnable snapshot() {
-            Map<UUID, UserAccount> copy = new HashMap<>(byId);
+            // Sao chép sâu: UserAccount đổi tại chỗ (anonymize), chụp tham chiếu thì rollback không khôi phục được.
+            Map<UUID, UserAccount> copy = new HashMap<>();
+            byId.forEach((id, a) -> copy.put(id, UserAccount.reconstitute(a.id(), a.tenantId(), a.status(),
+                    a.disabledReason(), a.lastLoginAt(), a.createdAt(), a.deletedAt(), a.version(),
+                    a.identifiers().stream().map(i -> new UserIdentifier(i.id(), i.type(), i.valueHash(),
+                            i.valueEnc(), i.encKeyVersion(), i.isPrimary(), i.verifiedAt(), i.deletedAt())).toList())));
             return () -> {
                 byId.clear();
                 byId.putAll(copy);
@@ -347,7 +353,11 @@ public final class Fakes {
 
         @Override
         public Runnable snapshot() {
-            Map<UUID, AuthSession> copy = new HashMap<>(byId);
+            // Sao chép sâu: AuthSession đổi tại chỗ (revoke), chụp tham chiếu thì rollback không khôi phục được.
+            Map<UUID, AuthSession> copy = new HashMap<>();
+            byId.forEach((id, s) -> copy.put(id, new AuthSession(s.id(), s.tenantId(), s.userId(), s.channel(),
+                    s.deviceRef(), s.authMethods(), s.authLevel(), s.createdAt(), s.expiresAt(), s.revokedAt(),
+                    s.revokeReason(), s.lastActiveAt(), s.authenticatedAt(), s.scope(), s.userDeviceId())));
             return () -> {
                 byId.clear();
                 byId.putAll(copy);
@@ -622,6 +632,7 @@ public final class Fakes {
     public static final class MemoryDeviceRepository implements DeviceRepository, Rollbackable {
         private final Map<UUID, UserDevice> devices = new java.util.LinkedHashMap<>();
         private final Map<UUID, DeviceKey> keys = new java.util.LinkedHashMap<>();
+        private boolean failDelete;
 
         public List<UserDevice> devicesOf(UUID userId) {
             return devices.values().stream().filter(d -> d.userId().equals(userId)).toList();
@@ -668,8 +679,17 @@ public final class Fakes {
             keys.put(key.id(), key);
         }
 
+        /** Lần xoá kế tiếp ném lỗi, để thử rollback. */
+        public void failOnDelete() {
+            this.failDelete = true;
+        }
+
         @Override
         public void deleteAll(UUID userId) {
+            if (failDelete) {
+                failDelete = false;
+                throw new IllegalStateException("lỗi giả lập khi xoá thiết bị");
+            }
             keys.values().removeIf(k -> k.userId().equals(userId));
             devices.values().removeIf(d -> d.userId().equals(userId));
         }
