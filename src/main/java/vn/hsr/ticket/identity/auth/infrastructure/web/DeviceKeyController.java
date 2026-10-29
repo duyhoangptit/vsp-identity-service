@@ -117,7 +117,7 @@ public class DeviceKeyController {
     public record LoginBody(@NotBlank @Size(max = 64) String challengeId,
                             @NotBlank @Size(max = 64) String credentialId,
                             @NotBlank @Size(max = 256) String signature,
-                            @NotBlank @Size(max = 32) String channel) {
+                            @NotBlank @Size(max = 16) String channel) {
 
         @Override
         public String toString() {

@@ -101,6 +101,17 @@ class DeviceKeyWebTest {
     }
 
     @Test
+    void channel_qua_16_ky_tu_tra_422() throws Exception {
+        // auth_session.channel_code là varchar(16).
+        mvc.perform(post("/api/v1/auth/device-key/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"challengeId\":\"c1\",\"credentialId\":\"cred-1\",\"signature\":\"sig\","
+                                + "\"channel\":\"" + "A".repeat(17) + "\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("IDN-4222"));
+        verify(deviceKeyAuth, never()).login(any());
+    }
+
+    @Test
     void platform_la_tra_422() throws Exception {
         mvc.perform(post("/api/v1/auth/device-key/register").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"challengeId\":\"c1\",\"deviceId\":\"install-12345\",\"platform\":\"WINDOWS\","
