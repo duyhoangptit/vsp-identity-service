@@ -19,6 +19,11 @@ import vn.hsr.ticket.identity.account.domain.IdentifierType;
 import vn.hsr.ticket.identity.account.domain.UserAccount;
 import vn.hsr.ticket.identity.account.domain.UserAccountRepository;
 import vn.hsr.ticket.identity.auth.domain.DeviceTrustPort;
+import vn.hsr.ticket.identity.device.domain.DeviceChallenge;
+import vn.hsr.ticket.identity.device.domain.DeviceChallengeStorePort;
+import vn.hsr.ticket.identity.device.domain.DeviceKey;
+import vn.hsr.ticket.identity.device.domain.DeviceRepository;
+import vn.hsr.ticket.identity.device.domain.UserDevice;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfile;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfileRepository;
@@ -610,6 +615,99 @@ public final class Fakes {
         @Override
         public void revokeAll(UUID userId) {
             tokens.remove(userId);
+        }
+    }
+
+    /** Thiết bị và khoá trong bộ nhớ; giữ thứ tự thêm vào. */
+    public static final class MemoryDeviceRepository implements DeviceRepository, Rollbackable {
+        private final Map<UUID, UserDevice> devices = new java.util.LinkedHashMap<>();
+        private final Map<UUID, DeviceKey> keys = new java.util.LinkedHashMap<>();
+
+        public List<UserDevice> devicesOf(UUID userId) {
+            return devices.values().stream().filter(d -> d.userId().equals(userId)).toList();
+        }
+
+        public List<DeviceKey> keysOf(UUID userId) {
+            return keys.values().stream().filter(k -> k.userId().equals(userId)).toList();
+        }
+
+        @Override
+        public Optional<UserDevice> findDevice(UUID deviceId) {
+            return Optional.ofNullable(devices.get(deviceId));
+        }
+
+        @Override
+        public Optional<UserDevice> findDeviceByHash(UUID userId, byte[] deviceHash) {
+            return devices.values().stream()
+                    .filter(d -> d.userId().equals(userId) && java.util.Arrays.equals(d.deviceHash(), deviceHash))
+                    .findFirst();
+        }
+
+        @Override
+        public List<UserDevice> findActiveDevices(UUID userId) {
+            return devicesOf(userId).stream().filter(UserDevice::isActive).toList();
+        }
+
+        @Override
+        public void saveDevice(UserDevice device) {
+            devices.put(device.id(), device);
+        }
+
+        @Override
+        public List<DeviceKey> findActiveKeys(UUID userId) {
+            return keysOf(userId).stream().filter(DeviceKey::isActive).toList();
+        }
+
+        @Override
+        public Optional<DeviceKey> findKeyByCredentialId(String credentialId) {
+            return keys.values().stream().filter(k -> k.credentialId().equals(credentialId)).findFirst();
+        }
+
+        @Override
+        public void saveKey(DeviceKey key) {
+            keys.put(key.id(), key);
+        }
+
+        @Override
+        public void deleteAll(UUID userId) {
+            keys.values().removeIf(k -> k.userId().equals(userId));
+            devices.values().removeIf(d -> d.userId().equals(userId));
+        }
+
+        @Override
+        public Runnable snapshot() {
+            Map<UUID, UserDevice> deviceCopy = new java.util.LinkedHashMap<>(devices);
+            Map<UUID, DeviceKey> keyCopy = new java.util.LinkedHashMap<>(keys);
+            return () -> {
+                devices.clear();
+                devices.putAll(deviceCopy);
+                keys.clear();
+                keys.putAll(keyCopy);
+            };
+        }
+    }
+
+    /** Challenge khoá thiết bị dùng một lần, hết hạn theo {@code clock} như TTL của Redis. */
+    public static final class MemoryDeviceChallenges implements DeviceChallengeStorePort {
+        private final Clock clock;
+        private final Map<String, Object[]> byId = new HashMap<>();
+
+        public MemoryDeviceChallenges(Clock clock) {
+            this.clock = clock;
+        }
+
+        @Override
+        public void put(String challengeId, DeviceChallenge challenge, Duration ttl) {
+            byId.put(challengeId, new Object[] {challenge, clock.instant().plus(ttl)});
+        }
+
+        @Override
+        public Optional<DeviceChallenge> take(String challengeId) {
+            Object[] entry = byId.remove(challengeId);
+            if (entry == null || !clock.instant().isBefore((Instant) entry[1])) {
+                return Optional.empty();
+            }
+            return Optional.of((DeviceChallenge) entry[0]);
         }
     }
 

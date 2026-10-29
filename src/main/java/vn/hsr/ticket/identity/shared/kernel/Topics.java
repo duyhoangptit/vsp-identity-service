@@ -28,6 +28,8 @@ public final class Topics {
     public static final String SESSION_REVOKED = "identity.session.revoked.v1";
     public static final String ROLE_ASSIGNED = "identity.role.assigned.v1";
     public static final String ROLE_REVOKED = "identity.role.revoked.v1";
+    public static final String DEVICE_BOUND = "identity.device.bound.v1";
+    public static final String DEVICE_REVOKED = "identity.device.revoked.v1";
     /**
      * Lệnh gửi OTP sang notification cho mọi kênh (SMS, email, Zalo, ...); kênh nằm trong payload, notification định
      * tuyến. Topic thật: {@code <env>.notification.otp.requested.v1}.

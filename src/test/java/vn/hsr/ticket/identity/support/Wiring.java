@@ -8,6 +8,8 @@ import vn.hsr.ticket.identity.account.application.AccountService;
 import vn.hsr.ticket.identity.auth.application.AuthService;
 import vn.hsr.ticket.identity.auth.application.IdentifierChangeService;
 import vn.hsr.ticket.identity.credential.application.CredentialService;
+import vn.hsr.ticket.identity.device.application.DeviceService;
+import vn.hsr.ticket.identity.device.infrastructure.crypto.JcaDeviceKeyVerifier;
 import vn.hsr.ticket.identity.mfa.application.OtpService;
 import vn.hsr.ticket.identity.mfa.domain.OtpChannels;
 import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
@@ -42,6 +44,8 @@ public final class Wiring {
     public final Fakes.MemoryDeviceTrust devices = new Fakes.MemoryDeviceTrust();
     public final Fakes.MemoryFederation federation = new Fakes.MemoryFederation();
     public final Fakes.StaticStaffClaims staffClaims = new Fakes.StaticStaffClaims();
+    public final Fakes.MemoryDeviceRepository deviceRepository = new Fakes.MemoryDeviceRepository();
+    public final Fakes.MemoryDeviceChallenges deviceChallenges = new Fakes.MemoryDeviceChallenges(clock);
     public final CredentialService credentials;
     public final AccountService accounts;
     public final AccountErasureService erasure;
@@ -50,6 +54,7 @@ public final class Wiring {
     public final SessionService sessions;
     public final TokenService tokens;
     public final AuthService auth;
+    public final DeviceService deviceService;
 
     public Wiring() {
         this(true);
@@ -57,7 +62,7 @@ public final class Wiring {
 
     /** @param consentCatalogCheck {@code false}: như cấu hình tạm tắt đối chiếu consent với danh mục passenger */
     public Wiring(boolean consentCatalogCheck) {
-        uow.register(accountRepository, sessionRepository, credentialRepository, outbox, federation);
+        uow.register(accountRepository, sessionRepository, credentialRepository, outbox, federation, deviceRepository);
         var cipher = new Fakes.HmacCipher();
         var limiter = new Fakes.CountingRateLimiter();
         var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));
@@ -73,5 +78,7 @@ public final class Wiring {
         identifierChange = new IdentifierChangeService(accounts, otp, limiter, clock);
         erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, outbox, uow, clock);
         auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
+        deviceService = new DeviceService(deviceRepository, deviceChallenges, new JcaDeviceKeyVerifier(), sessions,
+                outbox, uow, clock);
     }
 }
