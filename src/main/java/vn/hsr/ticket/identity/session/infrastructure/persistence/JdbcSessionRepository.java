@@ -24,9 +24,9 @@ public class JdbcSessionRepository implements SessionRepository {
         jdbc.sql("""
                 INSERT INTO identity.auth_session (id, tenant_id, user_id, channel_code, auth_methods, auth_level,
                                                    created_at, expires_at, revoked_at, revoke_reason, last_active_at,
-                                                   authenticated_at, scope)
+                                                   authenticated_at, scope, user_device_id)
                 VALUES (:id, :tenant, :user, :channel, CAST(:methods AS text[]), :level, :createdAt, :expiresAt,
-                        :revokedAt, :reason, :lastActive, :authenticatedAt, :scope)
+                        :revokedAt, :reason, :lastActive, :authenticatedAt, :scope, :device)
                 ON CONFLICT (id) DO UPDATE SET
                     -- Đã thu hồi thì giữ nguyên: bản ghi cũ đọc trước lúc thu hồi không làm phiên sống lại.
                     revoked_at = COALESCE(identity.auth_session.revoked_at, EXCLUDED.revoked_at),
@@ -40,7 +40,8 @@ public class JdbcSessionRepository implements SessionRepository {
                 .param("expiresAt", Timestamp.from(s.expiresAt()))
                 .param("revokedAt", s.revokedAt() == null ? null : Timestamp.from(s.revokedAt()))
                 .param("reason", s.revokeReason()).param("lastActive", Timestamp.from(s.lastActiveAt()))
-                .param("authenticatedAt", Timestamp.from(s.authenticatedAt())).param("scope", s.scope()).update();
+                .param("authenticatedAt", Timestamp.from(s.authenticatedAt())).param("scope", s.scope())
+                .param("device", s.userDeviceId()).update();
         return s;
     }
 
@@ -74,6 +75,19 @@ public class JdbcSessionRepository implements SessionRepository {
                 + "AND expires_at > now()").param("user", userId).query((rs, n) -> map(rs)).list();
     }
 
+    @Override
+    public List<AuthSession> findActiveByDevice(UUID userId, UUID userDeviceId, Instant now) {
+        return jdbc.sql("SELECT * FROM identity.auth_session WHERE user_id = :user AND user_device_id = :device "
+                + "AND revoked_at IS NULL AND expires_at > :now").param("user", userId).param("device", userDeviceId)
+                .param("now", Timestamp.from(now)).query((rs, n) -> map(rs)).list();
+    }
+
+    @Override
+    public void detachDevices(UUID userId) {
+        jdbc.sql("UPDATE identity.auth_session SET user_device_id = NULL "
+                + "WHERE user_id = :user AND user_device_id IS NOT NULL").param("user", userId).update();
+    }
+
     private static AuthSession map(java.sql.ResultSet rs) throws java.sql.SQLException {
         Array methods = rs.getArray("auth_methods");
         List<String> amr = Arrays.asList((String[]) methods.getArray());
@@ -82,7 +96,8 @@ public class JdbcSessionRepository implements SessionRepository {
                 rs.getInt("auth_level"), rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("expires_at").toInstant(), instant(rs.getTimestamp("revoked_at")),
                 rs.getString("revoke_reason"), instant(rs.getTimestamp("last_active_at")),
-                instant(rs.getTimestamp("authenticated_at")), rs.getString("scope"));
+                instant(rs.getTimestamp("authenticated_at")), rs.getString("scope"),
+                rs.getObject("user_device_id", UUID.class));
     }
 
     private static Instant instant(Timestamp t) {

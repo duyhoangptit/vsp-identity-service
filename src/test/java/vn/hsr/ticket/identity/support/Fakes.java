@@ -366,6 +366,20 @@ public final class Fakes {
         }
 
         @Override
+        public List<AuthSession> findActiveByDevice(UUID userId, UUID userDeviceId, Instant now) {
+            return byId.values().stream().filter(s -> s.userId().equals(userId) && userDeviceId.equals(s.userDeviceId())
+                    && s.isActive(now)).toList();
+        }
+
+        @Override
+        public void detachDevices(UUID userId) {
+            byId.replaceAll((id, s) -> !s.userId().equals(userId) || s.userDeviceId() == null ? s
+                    : new AuthSession(s.id(), s.tenantId(), s.userId(), s.channel(), s.deviceRef(), s.authMethods(),
+                            s.authLevel(), s.createdAt(), s.expiresAt(), s.revokedAt(), s.revokeReason(),
+                            s.lastActiveAt(), s.authenticatedAt(), s.scope(), null));
+        }
+
+        @Override
         public void touch(UUID sessionId, Instant at) {
             AuthSession session = byId.get(sessionId);
             if (session != null && session.revokedAt() == null) {

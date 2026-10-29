@@ -22,6 +22,7 @@ public final class AuthSession {
     private Instant lastActiveAt;
     private Instant authenticatedAt;
     private final String scope;
+    private final UUID userDeviceId;
 
     public AuthSession(UUID id, int tenantId, UUID userId, String channel, String deviceRef,
                        List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt,
@@ -41,11 +42,22 @@ public final class AuthSession {
                 revokeReason, lastActiveAt, authenticatedAt, null);
     }
 
-    /** @param scope phạm vi hạn chế (vd {@code booking:self} cho webview đối tác); null là phiên đầy đủ */
     public AuthSession(UUID id, int tenantId, UUID userId, String channel, String deviceRef,
                        List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt,
                        Instant revokedAt, String revokeReason, Instant lastActiveAt, Instant authenticatedAt,
                        String scope) {
+        this(id, tenantId, userId, channel, deviceRef, authMethods, authLevel, createdAt, expiresAt, revokedAt,
+                revokeReason, lastActiveAt, authenticatedAt, scope, null);
+    }
+
+    /**
+     * @param scope       phạm vi hạn chế (vd {@code booking:self} cho webview đối tác); null là phiên đầy đủ
+     * @param userDeviceId thiết bị gắn khoá đã mở phiên; null nếu không có
+     */
+    public AuthSession(UUID id, int tenantId, UUID userId, String channel, String deviceRef,
+                       List<String> authMethods, int authLevel, Instant createdAt, Instant expiresAt,
+                       Instant revokedAt, String revokeReason, Instant lastActiveAt, Instant authenticatedAt,
+                       String scope, UUID userDeviceId) {
         this.id = Objects.requireNonNull(id);
         this.tenantId = tenantId;
         this.userId = Objects.requireNonNull(userId);
@@ -60,6 +72,11 @@ public final class AuthSession {
         this.lastActiveAt = lastActiveAt == null ? createdAt : lastActiveAt;
         this.authenticatedAt = authenticatedAt == null ? createdAt : authenticatedAt;
         this.scope = scope;
+        this.userDeviceId = userDeviceId;
+    }
+
+    public UUID userDeviceId() {
+        return userDeviceId;
     }
 
     public String scope() {

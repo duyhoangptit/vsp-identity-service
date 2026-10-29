@@ -14,6 +14,12 @@ public interface SessionRepository {
     /** Phiên còn hiệu lực của người dùng (chưa thu hồi, chưa hết hạn). */
     List<AuthSession> findActiveByUser(UUID userId);
 
+    /** Phiên còn hiệu lực của người dùng mở bằng một thiết bị gắn khoá. */
+    List<AuthSession> findActiveByDevice(UUID userId, UUID userDeviceId, Instant now);
+
+    /** Đặt {@code user_device_id = NULL} cho mọi phiên của người dùng (trước khi xoá thiết bị theo NĐ13). */
+    void detachDevices(UUID userId);
+
     /**
      * Ghi nhận lần dùng phiên: chỉ đẩy {@code last_active_at} lên (không lùi) và chỉ khi phiên chưa bị thu hồi. Không
      * ghi lại toàn bộ phiên từ bản đã đọc, để không xoá mất một lần thu hồi xảy ra song song.

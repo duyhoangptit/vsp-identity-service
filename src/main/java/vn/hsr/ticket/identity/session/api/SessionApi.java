@@ -50,4 +50,16 @@ public interface SessionApi {
      * @return số phiên bị thu hồi
      */
     int revokeChannel(UUID userId, String channel, Instant openedBefore, String reason);
+
+    /**
+     * Thu hồi mọi phiên còn hiệu lực của người dùng mở bằng một thiết bị (gỡ thiết bị): mỗi {@code sid} vào denylist và
+     * phát {@code identity.session.revoked.v1}. Không đặt mốc theo người dùng nên phiên trên thiết bị khác vẫn sống.
+     * Idempotent.
+     *
+     * @return số phiên bị thu hồi
+     */
+    int revokeDevice(UUID userId, UUID userDeviceId, String reason);
+
+    /** Tách mọi phiên của người dùng khỏi thiết bị ({@code user_device_id = NULL}), dùng trước khi xoá thiết bị (NĐ13). */
+    void detachDevices(UUID userId);
 }

@@ -48,7 +48,7 @@ public class SessionService implements SessionApi {
         Instant now = clock.instant();
         AuthSession session = new AuthSession(Ulid.next(clock), command.tenantId(), command.userId(),
                 command.channel(), command.deviceRef(), command.authMethods(), command.authLevel(), now,
-                now.plus(command.lifetime()), null, null, now, now, command.scope());
+                now.plus(command.lifetime()), null, null, now, now, command.scope(), command.userDeviceId());
         return toView(unitOfWork.execute(() -> {
             AuthSession saved = repository.save(session);
             enforceLimit(command.userId(), saved, policies.forTenant(command.tenantId()));
@@ -148,6 +148,20 @@ public class SessionService implements SessionApi {
         });
     }
 
+    @Override
+    public int revokeDevice(UUID userId, UUID userDeviceId, String reason) {
+        return unitOfWork.execute(() -> {
+            List<AuthSession> targets = repository.findActiveByDevice(userId, userDeviceId, clock.instant());
+            targets.forEach(s -> revokeInternal(s, reason));
+            return targets.size();
+        });
+    }
+
+    @Override
+    public void detachDevices(UUID userId) {
+        unitOfWork.run(() -> repository.detachDevices(userId));
+    }
+
     private void revokeInternal(AuthSession session, String reason) {
         Instant now = clock.instant();
         if (session.revokedAt() != null) {
@@ -162,6 +176,6 @@ public class SessionService implements SessionApi {
 
     private static SessionView toView(AuthSession s) {
         return new SessionView(s.id(), s.userId(), s.tenantId(), s.channel(), s.deviceRef(), s.authMethods(),
-                s.authLevel(), s.createdAt(), s.expiresAt(), s.authenticatedAt(), s.scope());
+                s.authLevel(), s.createdAt(), s.expiresAt(), s.authenticatedAt(), s.scope(), s.userDeviceId());
     }
 }

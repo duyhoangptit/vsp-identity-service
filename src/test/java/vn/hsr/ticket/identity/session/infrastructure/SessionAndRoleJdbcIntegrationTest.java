@@ -71,6 +71,30 @@ class SessionAndRoleJdbcIntegrationTest {
         assertThat(sessions.findById(sid).orElseThrow().lastActiveAt()).isEqualTo(T0.plusSeconds(600));
     }
 
+    @Test
+    void phien_luu_va_tach_user_device_id() {
+        var sessions = new JdbcSessionRepository(jdbc);
+        UUID userId = user();
+        UUID device = UUID.randomUUID();
+        jdbc.sql("INSERT INTO identity.user_device (id, tenant_id, user_id, platform_code, device_hash) "
+                + "VALUES (:id, :t, :u, 'IOS', :h)").param("id", device).param("t", staffTenant)
+                .param("u", userId).param("h", new byte[] {1, 2, 3}).update();
+        UUID sid = UUID.randomUUID();
+        var session = new AuthSession(sid, staffTenant, userId, "APP", null, List.of("devkey"), 2, T0,
+                T0.plusSeconds(3600), null, null, T0, T0, null, device);
+        sessions.save(session);
+
+        assertThat(sessions.findById(sid).orElseThrow().userDeviceId()).isEqualTo(device);
+        assertThat(sessions.findActiveByDevice(userId, device, T0)).extracting(AuthSession::id).containsExactly(sid);
+
+        session.revoke(T0.plusSeconds(10), "DEVICE_REVOKED");
+        sessions.save(session);
+        assertThat(sessions.findById(sid).orElseThrow().revokeReason()).isEqualTo("DEVICE_REVOKED");
+
+        sessions.detachDevices(userId);
+        assertThat(sessions.findById(sid).orElseThrow().userDeviceId()).isNull();
+    }
+
     private AuthSession newSession() {
         return new AuthSession(UUID.randomUUID(), staffTenant, user(), "BO", null, List.of("fed", "mfa"), 2, T0,
                 T0.plusSeconds(8 * 3600), null, null, T0);
