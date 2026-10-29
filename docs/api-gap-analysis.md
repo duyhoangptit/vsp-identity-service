@@ -1,127 +1,114 @@
-# Rà soát API còn thiếu của identity-service
+# Rà soát phần còn thiếu của identity-service
 
-> **Cập nhật 2026-10-23:** bản rà soát dưới đây chụp ngày 2026-10-20 và đã cũ. Đã làm thêm: T1 (spring-security), `/logout` theo JWT, `/logout-all`, `GET/DELETE /me/sessions`, `GET /internal/v1/users/{id}/contacts`, mật khẩu (`login`, `forgot/reset`, `PUT /me/password`), `mfa/verify` cùng device trust token, SSO nhân viên, controller `admin/*` (gán vai trò, bốn mắt, disable/enable), consumer `passenger.pii.erased.v1`, OTP qua Kafka, sửa relay outbox. Cập nhật 2026-10-25: đã có thêm API nội bộ (`sessions/{sid}/revoke`, `tokens/introspect`, `authz-context`), claim `roles`/`perms`/`attrs` cho nhân viên, consumer `pos.shift.closed.v1`, `POST /me/identifiers` (+ `contact_changed`). Cũng đã có giới hạn phiên (nhân viên 3, khách 5), idle 30 phút cho nhân viên và thu hồi vai trò group khi rời group. Đã có `PENDING_MFA` (kích hoạt khi đăng nhập MFA, khoá sau 7 ngày). Đã có `GET/POST /admin/users` (danh bạ và tạo trước nhân viên). Đã có step-up `USER_ADMIN`. Đã có đăng nhập Google/Apple trên app (id_token từ SDK; web chuyển hướng chưa làm). Đã có partner-oidc (webview đối tác, scope `booking:self`). Đợt 1–2 đã xong; tiếp theo là Đợt 3 (trước go-live). Trạng thái chi tiết theo từng phần: `CLAUDE.md` mục A.5.
-
-> Ngày 2026-10-20. Đối chiếu `CLAUDE.md` mục 8 (API) và 9 (sự kiện) với mã đang chạy (`@RestController` và `@KafkaListener` trong `src/main`; sự kiện đã quan sát trong `platform.outbox`). Phân kỳ lấy từ mục 11.1. Ước lượng công sức (S dưới 1 ngày, M từ 1 đến 3 ngày, L trên 3 ngày) là **ước tính thô** để xếp thứ tự, chưa phải cam kết.
+> Ngày 2026-10-29. Đối chiếu `CLAUDE.md` phần B (mục 3.4 job, 8 API, 9 sự kiện, 10 phi chức năng) với mã đang chạy: `@RestController`, `@KafkaListener`, hằng số `Topics` được dùng, `TODO(...)` trong `src/main`, migration. Thay cho bản 2026-10-20 (Đợt 1–2 của bản đó đã xong). Trạng thái chi tiết từng phần đã làm: `CLAUDE.md` mục A.5. Cỡ việc (S dưới 1 ngày, M 1–3 ngày, L trên 3 ngày) là ước tính thô để xếp thứ tự.
 
 ## 1. Tóm tắt
 
-Đang có **6 endpoint** (5 ở `/api/v1/auth` + JWKS) trên tổng **49 endpoint** của thiết kế (28 công khai, 15 backoffice/quản trị, 6 nội bộ; đếm theo từng cặp phương thức và đường dẫn ở mục 8), và **0 consumer Kafka**. Toàn bộ phần đã làm là luồng khách hàng bằng SĐT + OTP. Chưa có: mật khẩu, social, SSO nhân viên, quản trị, API nội bộ, và cả cơ chế xác thực người gọi cho các endpoint cần đăng nhập.
-
-| Nhóm (CLAUDE.md) | Đã có | Còn thiếu |
+| Nhóm | Đã có | Còn thiếu |
 |---|---|---|
-| 8.1 Công khai | `register`, `otp/send`, `otp/verify`, `refresh`, `logout` (tạm), JWKS | 22 endpoint |
-| 8.2 Backoffice/quản trị | 0 | 15 endpoint |
-| 8.3 Nội bộ | 0 | 6 endpoint |
-| Sự kiện phát | `user.registered`, `auth.login_succeeded`, `auth.token_reuse_detected`, `session.revoked`, `role.assigned`, `role.revoked` | 3 topic đã khai báo nhưng không phát hoặc chưa có (`login_failed`, `user.disabled`, `contact_changed`), cộng nhóm `device.*`, `credential.changed`, `stepup.*` |
-| Sự kiện nghe | 0 | `passenger.pii.erased.v1`, `pos.shift.closed.v1` |
+| 8.1 Công khai | `register`, `otp/send`, `otp/verify`, `login`, `mfa/verify`, `password/forgot`, `password/reset`, `refresh`, `logout`, `logout-all`, `social/nonce`, `social/{provider}/exchange`, `social/complete`, `partner-oidc/{channel}/authorize`, `/callback`, `/register`, `GET/DELETE /me/sessions`, `PUT /me/password`, `POST /me/identifiers` (+ `/otp`), JWKS | `social/{provider}/authorize` (web), `POST /me/federated/{provider}`, passkey (4), device-key (3), `step-up/verify` và `PUT /me/pin` (ví) |
+| 8.2 Backoffice/quản trị | SSO `login`/`callback`/`exchange`/`backchannel-logout`, `step-up`, `GET/POST /admin/users`, gán/thu hồi vai trò, `role-matrix`, `simulate`, `role-assignments` (+ `approve`/`reject`), `disable`/`enable` | `GET/PUT /admin/policies`, `POST /admin/signing-keys/rotate` |
+| 8.3 Nội bộ | `contacts`, `sessions/{sid}/revoke`, `tokens/introspect`, `authz-context` | `stepup/challenges`, `devices/{id}/binding` (đều giai đoạn ví) |
+| Sự kiện phát | `user.registered`, `user.contact_changed`, `user.disabled`, `user.provisioned`, `user.erased`, `contacts.accessed`, `credential.changed`, `auth.login_succeeded`, `auth.login_failed`, `auth.token_reuse_detected`, `session.revoked`, `role.assigned`, `role.revoked`, `notification.otp.requested` | `device.bound`/`device.revoked`, `stepup.verified`/`stepup.failed` (chờ module `device`, `stepup`) |
+| Sự kiện nghe | `passenger.pii.erased.v1`, `pos.shift.closed.v1` | Không còn (schema hai topic chưa chốt, mục 6) |
+| Module | `account`, `auth`, `credential`, `federation`, `mfa`, `policy`, `rbac`, `session`, `staffbroker`, `token` | `device`, `risk`, `stepup` (thư mục rỗng) |
 
-## 2. Tiền đề chung (chặn nhiều endpoint)
+Phần còn lại chủ yếu là **Đợt 3 (trước go-live)**: hạ tầng bảo mật, vận hành, policy engine và job.
 
-| # | Việc | Vì sao chặn | Ghi chú |
+## 2. Chặn go-live (Đợt 3)
+
+| # | Việc | Hiện trạng trong mã | Cỡ |
 |---|---|---|---|
-| T1 | **Xác thực người gọi bằng JWT** cho `/me/*`, `/logout`, `/logout-all`, `/backoffice/*`, `/admin/*` | Hiện không có filter nào. `/logout` nhận `sid` từ header `X-Session-Id` không xác thực (ai biết sid và refresh token đều thu hồi được); mọi `/me/*` cần biết "ai đang gọi" | Dự án cố ý không dùng spring-security; dùng Nimbus + chính JWKS của mình, kiểm `exp`, `iss`, `aud`, denylist `sid` và mốc `uid`. Cần quyết định kiểu middleware (Filter/Interceptor) |
-| T2 | **Xác thực dịch vụ gọi `/internal/v1/*`** (mTLS theo danh tính service) | Contacts, introspect, revoke là bề mặt nhạy cảm; cần biết caller là `passenger`/`pos`/gateway | Làm ở hạ tầng (Nginx/mesh) hay trong ứng dụng cần chốt; mTLS tới passenger (chiều ngược lại) cũng đang là TODO ở `IdentityBeans` |
-| T3 | **Tách ba deployment** (`identity-auth`, `identity-token`, `identity-admin`, mục 3.1) | Endpoint admin/backoffice không được lộ cùng pod với login | Cần quy ước gắn controller vào profile trước khi viết thêm controller |
-| T4 | **Định dạng sự kiện** | Thiết kế ghi CloudEvents; hiện là JSON thô | Chốt trước khi passenger/audit cố định schema |
-| T5 | Nhà cung cấp SMS, Vault cho khoá ký | OTP thật và khoá ký thật; hiện `LoggingOtpSender` và `LocalSigningKeyProvider` | D-3, D-6 trong mục 11.2 |
+| G1 | **Tách ba deployment** `identity-auth` / `identity-token` / `identity-admin` (mục 3.1) | Mọi controller, consumer, job chạy chung một ứng dụng (`TODO(deployment-profile)` ở `IdentityBeans`). Làm sớm để controller mới gắn đúng profile | M |
+| G2 | **Khoá ký qua Vault** + vòng đời `PENDING`/`ACTIVE`/`VERIFY_ONLY`/`RETIRED` (mục 5.4), `POST /admin/signing-keys/rotate`, job `identity_signing_key_rotate` | `LocalSigningKeyProvider` sinh khoá lúc khởi động (`TODO(vault)`) | L |
+| G3 | **Secret IdP từ Vault** theo `idp_config.client_secret_ref` (authentik, đối tác) | Đọc từ properties (`TODO(vault)` ở `NimbusOidcClient`, `IdentityProperties`, `IdentityBeans`) | S–M |
+| G4 | **Xoay khoá PII** (DEK theo bảng, KEK ở Vault/KMS) | `AesGcmPiiCipher` một khoá, không có phiên bản (`TODO(kms)`) | M |
+| G5 | **mTLS** | Đã trích CN từ chứng chỉ client trong `IdentitySecurityConfig`, nhưng chưa bật TLS `client-auth` + truststore ở môi trường thật; chiều identity gọi passenger chưa mTLS (`TODO(mtls)`); danh sách caller của `introspect`, `authz-context`, `sessions/revoke` đang rỗng | M |
+| G6 | **Bật lại kiểm consent với danh mục passenger** | `identity.passenger.consent-check=false` (`TODO(consent-catalog)`); cần passenger cài `GET /internal/v1/consent-purposes` | S (phía identity) |
+| G7 | **Policy YAML theo tenant** (`tenant_policy`, mục 6) + `GET/PUT /admin/policies` | Cố định trong code: `RealmSessionPolicyAdapter`, `PendingMfaLockJob`, `StaffBrokerService`, `PartnerLoginService`, `AdminPermissionGuard`, `TenantQueryService` (6 chỗ `TODO(policy-engine)`); policy MFA cố định trong `AuthService` | L |
+| G8 | **Metric** mục 10.4 | Chỉ có metric outbox. Thiếu `identity_login_total`, `identity_login_duration_seconds`, `identity_hash_queue_depth`, `identity_refresh_reuse_total`, `identity_otp_sent_total`, `identity_denylist_hit_total`, `identity_redis_unavailable_total`, số hàng outbox tồn | M |
+| G9 | **Cảnh báo** mục 10.4 | Chưa có: login thất bại đột biến, reuse token, hàng đợi băm đầy, Redis down, SMS pumping, đột biến gọi `/contacts`, DLT có message, outbox `DEAD`. Thiếu công cụ đẩy lại hàng `DEAD` | M |
+| G10 | **Kiểm mật khẩu bị lộ** (`checkBreached`) | `TODO(breached)` ở `CredentialService` | M |
+| G11 | **CloudEvents** cho sự kiện (T4) | JSON thô; đề xuất *binary content mode* ở `OutboxRelay` | S |
+| G12 | **`Idempotency-Key`** cho `register`, thêm định danh (mục 3.3, 8) | Chưa xử lý header | M |
+| G13 | Benchmark Argon2id trên phần cứng thật, test tải login burst 3–5 lần đỉnh, pentest | Chưa làm | L |
 
-## 3. API công khai (mục 8.1)
+## 3. Job (mục 3.4)
 
-| Endpoint | Trạng thái | Phase | Phụ thuộc / ghi chú | Cỡ |
-|---|---|---|---|---|
-| `POST /auth/register` | **Có** | 1 | Nhận `otp` hoặc `registrationTicket`; kiểm consent với passenger | |
-| `POST /auth/otp/send`, `/otp/verify` | **Có** | 1 | `/otp/verify` chỉ đăng nhập; SĐT lạ trả `IDN-4042` + ticket. Phần "xác thực định danh khác" (đổi SĐT/email) chưa có | |
-| `POST /auth/refresh` | **Có** | 1 | | |
-| `GET /t/{tenant}/.well-known/jwks.json` | **Có** | 1 | Khoá cục bộ, chưa Vault/vòng đời | |
-| `POST /auth/logout` | **Có, chưa an toàn** | 1 | Sửa theo T1: lấy `sid` từ token, kiểm refresh token thuộc sid đó | S |
-| `POST /auth/logout-all` | Thiếu | 1 | T1; dùng `SessionApi.revokeAll` (đã có, đã đặt mốc `uid`) | S |
-| `GET /me/sessions`, `DELETE /me/sessions/{sid}` | Thiếu | 1 | T1; cần `SessionApi.listActive(userId)` (repo đã có `findActiveByUser`); chỉ xoá phiên của chính mình | S–M |
-| `POST /auth/login` (mật khẩu) | Thiếu | 1 | Module `credential` (Argon2id trên bulkhead riêng, kiểm mật khẩu bị lộ, rehash, khoá `IDN-4231`); phát `login_failed` | L |
-| `POST /auth/password/forgot`, `/reset` | Thiếu | 1 | Cần `credential`; OTP purpose `RECOVERY` đã có enum | M |
-| `PUT /me/password` | Thiếu | 1 | `credential` + step-up MFA; phát `credential.changed`; thu hồi phiên khác | M |
-| `POST /auth/mfa/verify` | Thiếu | 1 | Quyết định MFA theo rủi ro (`risk`, thiết bị mới); trạng thái chờ MFA `idn:mfa:{token}` | M–L |
-| `GET /auth/social/{provider}/authorize`, `POST /social/{provider}/exchange` | Thiếu | 1 (Google, Apple); 2 (Facebook, VNeID) | Module `federation`; quy tắc liên kết 7.5; SĐT bắt buộc xác thực trước khi giữ chỗ | L |
-| `POST /auth/partner-oidc/{channelCode}/callback` | Thiếu | 1 | Chỉ cấp scope `booking:self`; cần claim `scope` trong token | M |
-| `POST /me/identifiers` | Thiếu | 1 | Thêm/đổi SĐT, email; phát `contact_changed` | M |
-| `POST /me/federated/{provider}` | Thiếu | 1–2 | `federation` + step-up | M |
-| `POST /auth/passkey/register/*`, `/login/*` (4 endpoint) | Thiếu | 2 | `device` + `webauthn4j`, bảng `credential_key` | L |
-| `POST /auth/device-key/register`, `/challenge`, `/login` | Thiếu | 2 | `device`; challenge `idn:chal:{id}` | L |
-| `POST /auth/step-up/verify`, `PUT /me/pin` | Thiếu | 4 (ví) | Chỉ làm khi ví được duyệt (D-9); migration `identity-schema-wallet-ready.sql` | L |
+| Job | Trạng thái |
+|---|---|
+| `identity_mfa_deadline_lock` | **Có** (`PendingMfaLockJob`, chạy trong service; cần chuyển sang job-service vì nhiều pod có thể phát trùng `role.revoked`, `TODO(job-service)`) |
+| `identity_disable_inactive` (90 ngày, BR-242) | Thiếu |
+| `identity_recertify_reminder` (6 tháng) | Thiếu |
+| `identity_expire_role_request` | Thiếu |
+| `identity_session_purge` (xoá phiên 90 ngày, ẩn danh IP/user_agent sau 12 tháng) | Thiếu |
+| `identity_staff_reconcile` (đối chiếu authentik) | Thiếu |
+| `identity_signing_key_rotate` | Thiếu (đi cùng G2) |
 
-## 4. Backoffice và quản trị (mục 8.2)
+Relay outbox cũng đang chạy trong service (`TODO(job-service)` ở `OutboxRelay`).
 
-Toàn bộ chưa có. Mã hiện có chỉ là lớp dịch vụ `RbacApi` (gán/thu hồi vai trò, bốn mắt) chưa có controller, và module `staffbroker` còn rỗng. Tất cả cần T1 và T3.
+## 4. Phần dở dang của tính năng đã có
 
-| Endpoint | Phase | Ghi chú | Cỡ |
-|---|---|---|---|
-| `GET /backoffice/v1/auth/sso/login`, `/sso/callback` | 1 | `staffbroker`: OIDC với authentik, PKCE, kiểm `amr` có `mfa`, JIT tạo `user_account` + `staff_profile`, ánh xạ group → vai trò (vai trò nhạy cảm không tự cấp) | L |
-| `POST /backoffice/v1/auth/step-up` | 1–2 | Xác thực lại cho thao tác nhạy cảm (`maxAge 10m`) | M |
-| `GET`, `POST /admin/users` | 1 | Tìm kiếm, tạo trước; cần `AccountApi` tìm theo blind index | M |
-| `PUT /admin/users/{id}/roles` | 1 | Controller cho `RbacApi.assign` (đã có); `IDN-4221` thiếu phạm vi | S–M |
-| `POST /admin/users/{id}/disable`, `/enable` | 1 | **Chưa có use case** trong `AccountApi`; vô hiệu phải thu hồi phiên ≤ 60 giây (đã có `revokeAll`) và phát `user.disabled` (topic khai báo, chưa dùng) | M |
-| `GET /admin/role-matrix`, `POST /admin/users/{id}/simulate` | 1–2 | Truy vấn `role_permission`; mô phỏng ABAC | M |
-| `POST /admin/role-assignments/{id}/approve`, `/reject` | 1 | Bốn mắt; logic có trong `RbacService`/`RoleAssignmentRequest`, thiếu controller và trạng thái `PENDING_MFA` | M |
-| `GET`, `PUT /admin/policies` | 2–3 | Policy YAML theo version (`tenant_policy`); hiện chỉ có cấu hình tĩnh | L |
-| `POST /admin/signing-keys/rotate` | trước go-live | Cần Vault và vòng đời PENDING/ACTIVE/VERIFY_ONLY/RETIRED; job `identity_signing_key_rotate` | L |
+| Tính năng | Còn thiếu |
+|---|---|
+| Google/Apple | Luồng web chuyển hướng `GET /auth/social/{provider}/authorize` (`TODO(social-web)`; Apple cần `client_secret` JWT); gỡ liên kết `POST /me/federated/{provider}`; lưu email từ IdP; xử lý thông báo thu hồi server-to-server của Apple |
+| Đổi SĐT/email | Báo cho SĐT/email cũ (`TODO(contact-alert)`); xoá định danh; mẫu email OTP |
+| Webview đối tác | Scope theo `partnerChannels` của policy (G7); giới hạn số đối tác đang bật; thời hạn phiên riêng (đang 30 ngày) |
+| MFA đăng nhập | Trigger `GEO_VELOCITY`, `SENSITIVE_ACTION` (cần `risk`, `stepup`); TOTP, email, passkey làm yếu tố thứ hai; mã khôi phục |
+| Step-up nhân viên | Thu hồi refresh token cũ khi `exchange` cấp cặp mới cho cùng phiên; hạn 10 phút đọc từ policy |
+| Admin | Lọc danh bạ theo trạng thái/vai trò; sửa/xoá tài khoản tạo trước; audit việc xem tên nhân viên; seed `staff_group_role_mapping` (chờ tên group authentik); màn xem vai trò chờ MFA |
+| API nội bộ | Danh tính người gọi trong `identity.session.revoked.v1` (`TODO(audit)`); rate limit `introspect`, `authz-context` |
+| Xoá dữ liệu (NĐ13) | Xoá `user_device`, `credential_key`, `mfa_factor`, `mfa_recovery_code` khi các module đó ghi dữ liệu (`TODO(device)`); xoá `credential_pin` (`TODO(pin)`) |
+| Phiên | Lưu `auth_session.user_device_id`/`deviceRef` (chờ `device`); `closeOnShiftClose` đọc từ policy |
+| Denylist | `jti` chưa có (Task 3 tuỳ chọn trong `docs/superpowers/plans/2026-10-20-token-claims-va-denylist.md`; Task 1–2 đã làm) |
+| Redis | `refresh_rotate.lua` dùng khoá khác slot: chỉ chạy Redis đơn/sentinel, không chạy cluster |
+| Đăng nhập mật khẩu | Web nhận token trong body; chuyển refresh token sang cookie `HttpOnly` khi làm web |
 
-## 5. API nội bộ (mục 8.3), cần T2
+## 5. Chưa làm theo phân kỳ (Đợt 4)
 
-| Endpoint | Ai gọi | Phase | Ghi chú | Cỡ |
-|---|---|---|---|---|
-| `GET /internal/v1/users/{id}/contacts` | **passenger** (ĐÃ LÀM) | 1 | **Chặn luồng đăng ký phía passenger** (`docs/passenger/passenger-service-brief.md`). Thêm `AccountApi.contacts(userId)` giải mã SĐT/email, giới hạn tốc độ, audit mỗi lần gọi, cảnh báo đột biến | M |
-| `POST /internal/v1/sessions/{sid}/revoke` | fraud, vận hành | 1 | Mỏng trên `SessionApi.revoke` | S |
-| `POST /internal/v1/tokens/introspect` | gateway (dự phòng) | 1–2 | Kiểm chữ ký, `exp`, denylist `sid`/`uid` | S–M |
-| `GET /internal/v1/users/{id}/authz-context` | các BC | 1 | Vai trò, permission, phạm vi hiện hành từ `rbac` | S–M |
-| `POST /internal/v1/stepup/challenges` | payment/ví | 4 | Chỉ khi làm ví | M |
-| `GET /internal/v1/users/{id}/devices/{deviceId}/binding` | ví | 4 | Cần module `device` | M |
+| Phase | Nội dung | Phụ thuộc |
+|---|---|---|
+| 2 | Passkey (`passkey/register/options`, `/verify`, `login/options`, `/verify`), device key (`device-key/register`, `/challenge`, `/login`), module `device`, sự kiện `device.*` | `webauthn4j`, bảng `credential_key`, `user_device` |
+| 2 | Facebook, VNeID, TOTP, mã khôi phục, OTP qua Zalo ZNS (chỉ sửa `identity.otp.phone-channels`) | D-3, tài liệu VNeID |
+| 2–3 | Module `risk`: gom rate limit, khoá luỹ tiến, captcha theo tín hiệu, tín hiệu thiết bị/địa lý | |
+| 4 (ví) | `step-up/verify`, `PUT /me/pin`, `/internal/v1/stepup/challenges`, `/internal/v1/users/{id}/devices/{deviceId}/binding`, sự kiện `stepup.*`, migration `identity-schema-wallet-ready.sql` | D-9; internal JWT D-2 trước khi bật |
 
-## 6. Sự kiện
+## 6. Chờ đội khác
 
-| Hướng | Topic | Trạng thái | Việc cần làm |
-|---|---|---|---|
-| Phát | `identity.user.registered.v1`, `identity.auth.login_succeeded.v1`, `identity.auth.token_reuse_detected.v1`, `identity.session.revoked.v1`, `identity.role.assigned.v1`, `identity.role.revoked.v1` | Có | |
-| Phát | `identity.auth.login_failed.v1` | Khai báo `Topics`, **không phát** | Phát khi OTP/mật khẩu sai (chống dò, audit); chú ý không lộ PII |
-| Phát | `identity.user.disabled.v1` | Khai báo, **không phát** | Cùng với use case disable |
-| Phát | `identity.user.contact_changed.v1` | Chưa có | Cùng `POST /me/identifiers` |
-| Phát | `identity.credential.changed.v1`, `identity.device.*`, `identity.stepup.*` | Chưa có | Theo từng module |
-| Nghe | `passenger.pii.erased.v1` | **Chưa có consumer** | `identity-admin`: ẩn danh định danh, xoá credential/khoá thiết bị, thu hồi mọi phiên, không xoá dòng `user_account`; cần `AccountApi.anonymize`; idempotent | M |
-| Nghe | `pos.shift.closed.v1` | Chưa có consumer | Thu hồi phiên POS của ca (BR-101); cần BC-10 phát sự kiện và `closeOnShiftClose: [POS]` | M |
+| Đội | Việc |
+|---|---|
+| notification (BC-17) | Xác nhận topic gộp `notification.otp.requested.v1` và schema; mã hoá JWE `recipient`/`parameters` (`docs/proposals/notification-otp-jwe-encryption.md`); `template_id`, `source_service`; `trace_id` lấy từ `X-Correlation-Id` (`TODO(notification-trace)`); phản hồi lỗi giao tin |
+| passenger (BC-08) | Schema `passenger.pii.erased.v1` (`TODO(contract)`); cài `GET /internal/v1/consent-purposes` (`docs/passenger/consent-purposes-contract.md`) |
+| pos (BC-10) | Schema `pos.shift.closed.v1`: ca nhiều nhân viên gửi mảng hay mỗi người một sự kiện (`TODO(contract)`) |
+| Platform | Hai migration `platform` mới (`V202610232200`, `V202610232250`); khi có `platform-*` thì thay lớp tương đương trong `shared` |
+| Hạ tầng | Vault (D-6), Redis Identity riêng (D-5), truststore/chứng chỉ service cho mTLS |
+| audit (BC-21) | Xác nhận consume topic `identity.*` |
 
 ## 7. Thứ tự đề xuất
 
-**Đợt 1 – đóng lỗ hổng và mở đường cho passenger (nhỏ, giá trị cao)**
-1. T1 (xác thực JWT) → sửa `/logout`, thêm `/logout-all`, `/me/sessions` (3–4 endpoint, đều dựa trên `SessionApi` đã có).
-2. `GET /internal/v1/users/{id}/contacts` (+ T2) để passenger sinh project và chạy được luồng đăng ký.
-3. Consumer `passenger.pii.erased.v1` (đóng vòng NĐ13).
-4. API nội bộ nhỏ: `sessions/{sid}/revoke`, `tokens/introspect`, `authz-context`.
-
-**Đợt 2 – MVP Phase 1 theo SRS**
-5. Mật khẩu: `login`, `forgot/reset`, `PUT /me/password` (+ `credential`, bulkhead Argon2id), phát `login_failed`, `credential.changed`.
-6. Nhân viên: SSO authentik + controller `admin/*` trên `RbacApi` + disable/enable (+ `user.disabled`) + consumer `pos.shift.closed.v1`.
-7. Social Google/Apple, partner-oidc, `mfa/verify`, `me/identifiers` (+ `contact_changed`).
-
-**Đợt 3 – trước go-live**
-8. Vault + `signing-keys/rotate`, nhà cung cấp SMS, mTLS hai chiều, ba deployment, integration test thật (Testcontainers), metric Micrometer.
-
-**Đợt 4 – sau MVP**
-9. Passkey, device-key, TOTP/recovery, Facebook/VNeID, policies admin; rồi nhóm ví (`step-up`, `pin`, `stepup/challenges`, `devices/.../binding`) nếu D-9 được duyệt.
+1. **G1** tách deployment profile: rẻ nếu làm sớm, tránh phải dời controller về sau.
+2. **G2, G3, G4** Vault: khoá ký và xoay khoá, secret IdP, khoá PII.
+3. **G5** mTLS và chốt danh sách caller từng endpoint nội bộ.
+4. **G8, G9** metric và cảnh báo (cần trước test tải ở G13).
+5. **G7** policy engine: gỡ cùng lúc các `TODO(policy-engine)` và phần phụ thuộc ở mục 4.
+6. Job ở mục 3 (cùng việc chuyển sang job-service).
+7. **G10, G11, G12**, rồi **G6** khi passenger sẵn sàng, cuối cùng **G13**.
+8. Sau go-live: Đợt 4 (mục 5).
 
 ## 8. Quyết định và câu hỏi còn mở
 
 | # | Nội dung | Trạng thái |
 |---|---|---|
-| 1 | Xác thực JWT (T1) | **Đã chốt (2026-10-20): dùng spring-security** ở vai trò resource server. Hệ quả ở mục 9 |
-| 2 | mTLS cho `/internal/v1/*` (T2): kiểm ở hạ tầng hay trong ứng dụng; danh sách service được phép gọi từng endpoint | **Còn mở** |
-| 3 | Định dạng sự kiện (T4) | **Còn mở**: đề xuất CloudEvents *binary content mode* (thuộc tính ở header Kafka, giá trị giữ JSON như hiện tại, không phá consumer), cỡ S ở `OutboxRelay`. Không chặn passenger |
-| 4 | Phase 1 gồm gì | **Đã chốt (2026-10-20): Phase 1 gồm cả mật khẩu và social** (Google, Apple), theo SRS F-002. Giữ nguyên Đợt 2 ở mục 7 |
+| 1 | Xác thực JWT (T1) | **Đã chốt (2026-10-20), đã làm:** spring-security ở vai trò resource server (mục 9) |
+| 2 | mTLS cho `/internal/v1/*` (T2) | **Chốt một phần:** kiểm trong ứng dụng theo CN chứng chỉ client (`identity.internal.*-callers`). **Còn mở:** danh sách service được gọi từng endpoint, cấu hình TLS ở môi trường thật (G5) |
+| 3 | Định dạng sự kiện (T4) | **Còn mở:** đề xuất CloudEvents *binary content mode* (G11). Không chặn passenger |
+| 4 | Phase 1 gồm gì | **Đã chốt (2026-10-20), đã làm:** gồm cả mật khẩu và social (Google, Apple) theo SRS F-002 |
+| 5 | Các câu D-2, D-3, D-5, D-6, D-7, D-9, D-12 | **Còn mở**, xem `CLAUDE.md` mục 11.2 |
 
-## 9. Hệ quả của việc dùng spring-security
+## 9. Ghi chú cài đặt spring-security (đã áp dụng)
 
-- Thêm `spring-boot-starter-security` (và resource server) vào `pom.xml`; sửa chú thích hiện tại ở `pom.xml` ("Không dùng spring-security") và cập nhật `CLAUDE.md`. Dự án đã có sẵn `spring-security-crypto` (Argon2).
-- Spring Security **khoá toàn bộ endpoint theo mặc định**: phải khai báo tường minh `permitAll` cho `/api/v1/auth/{register,otp/*,refresh}`, JWKS, actuator health và OpenAPI (profile local), tắt CSRF cho API không cookie, phiên stateless. Quên một đường dẫn là endpoint công khai bị 401.
-- Hai realm có `iss` khác nhau (`ticket-customer`, `ticket-staff`) và khoá riêng, nên dùng bộ phân giải theo issuer (`JwtIssuerAuthenticationManagerResolver`) thay vì một decoder duy nhất. Khoá công khai lấy trực tiếp từ `SigningKeyProvider` trong tiến trình, không gọi HTTP tới chính JWKS của mình.
-- Thêm validator cho token: `aud = ticket-platform`, `exp`, và **denylist `sid` cùng mốc `uid`** (`iat <= mốc` thì từ chối) để `/logout`, `/me/*`, `admin/*` không chấp nhận token đã thu hồi.
-- Vị trí mã: cấu hình và validator ở `infrastructure/web`; lớp `application` vẫn không import Spring, nên `logout` nhận `sid` qua tham số thay vì đọc `SecurityContext`. ArchUnit hiện tại không cần đổi.
-- `/internal/v1/*` dùng cấu hình bảo mật riêng (mTLS, câu 2) tách khỏi chuỗi JWT; cần quyết định câu 2 trước khi viết các endpoint nội bộ.
-- Ba deployment (`identity-auth/token/admin`): chuỗi bảo mật của admin/backoffice dùng bộ issuer `ticket-staff`, khách dùng `ticket-customer`; gắn theo profile khi tách deployment.
+- `spring-boot-starter-security` + resource server; endpoint công khai khai báo `permitAll` tường minh, CSRF tắt cho API không cookie, phiên stateless.
+- Hai realm phân giải decoder theo issuer (`TenantJwtDecoders`, dùng chung cho resource server và `introspect`); khoá công khai lấy trong tiến trình từ `SigningKeyProvider`.
+- Validator: `aud = ticket-platform`, `exp`, denylist `sid` và mốc `uid` (`iat <= mốc` thì từ chối).
+- Lớp `application` không import Spring; `sid`/`uid` truyền qua tham số.
+- `/internal/v1/*` có chuỗi bảo mật riêng theo chứng chỉ client. Khi tách deployment (G1), gắn chuỗi bảo mật theo profile.

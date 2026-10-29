@@ -50,16 +50,16 @@
 - Produces: JWT với claim `iss, sub, aud(["ticket-platform"]), jti, iat, exp, sid, chn, acr, amr, auth_time` và header `alg=ES256, typ=JWT, kid`.
 - Consumes: `LocalSigningKeyProvider(String keyId)` và `NimbusAccessTokenIssuer(SigningKeyProvider)` đã có.
 
-- [ ] **Step 1: Viết test lỗi** `NimbusAccessTokenIssuerTest` (không cần Spring), dựng `new NimbusAccessTokenIssuer(new LocalSigningKeyProvider("test-1"))` và một `AccessClaims` cố định (`issuer = "https://id.test/t/ticket-customer"`, `channel = "APP"`, `acr = "1"`, `amr = List.of("otp")`, `authTime = Instant.ofEpochSecond(1_800_000_000L)`):
+- [x] **Step 1: Viết test lỗi** `NimbusAccessTokenIssuerTest` (không cần Spring), dựng `new NimbusAccessTokenIssuer(new LocalSigningKeyProvider("test-1"))` và một `AccessClaims` cố định (`issuer = "https://id.test/t/ticket-customer"`, `channel = "APP"`, `acr = "1"`, `amr = List.of("otp")`, `authTime = Instant.ofEpochSecond(1_800_000_000L)`):
   - `token_ky_dung_claim_theo_muc_5_1`: parse bằng `SignedJWT.parse`, verify chữ ký bằng `ECDSAVerifier(new LocalSigningKeyProvider(...).activeKey().toPublicJWK())` (dùng cùng một provider với issuer); assert `getAudience()` bằng `List.of("ticket-platform")`, `getStringClaim("chn")` = `"APP"`, `getStringClaim("acr")` = `"1"`, `getStringListClaim("amr")` = `List.of("otp")`, `getLongClaim("auth_time")` = `1_800_000_000L`, `getStringClaim("sid")`/`getSubject()`/`getJWTID()` khớp đầu vào, header `getAlgorithm()` = `JWSAlgorithm.ES256` và `getKeyID()` = `"test-1"`.
   - `token_khong_con_claim_tenant_va_channel`: `getClaim("tenant")` và `getClaim("channel")` đều `null`.
-- [ ] **Step 2: Chạy để thấy lỗi biên dịch/FAIL:** `mvn test -Dtest=NimbusAccessTokenIssuerTest`. Expected: FAIL (compile error vì `AccessClaims` còn tham số `tenant`).
-- [ ] **Step 3: Sửa `AccessClaims`**: bỏ `tenant`, thêm `public static final String AUDIENCE = "ticket-platform"`, cập nhật javadoc.
-- [ ] **Step 4: Sửa `NimbusAccessTokenIssuer`**: thêm `.audience(AccessClaims.AUDIENCE)`, đổi `.claim("channel", ...)` thành `.claim("chn", ...)`, bỏ `.claim("tenant", ...)`, cập nhật javadoc liệt kê claim.
-- [ ] **Step 5: Sửa `TokenService.accessToken(...)`**: bỏ tham số `tenant`, cập nhật hai chỗ gọi (trong `issue` và `refresh`) và lời gọi `new AccessClaims(...)`. `RefreshData.tenantCode` vẫn giữ (dùng cho issuer).
-- [ ] **Step 6: Đổi `AuthService.ACR_OTP` từ `"loa1"` sang `"1"`** và sửa javadoc tương ứng (`acr "1" = một yếu tố (OTP)`).
-- [ ] **Step 7: Chạy toàn bộ:** `mvn test`. Expected: PASS, gồm cả `OtpLoginFlowTest` (`FakeIssuer` chỉ lưu `AccessClaims` nên không bị ảnh hưởng ngoài việc biên dịch).
-- [ ] **Step 8: Cập nhật tài liệu** trong `CLAUDE.md`: mục 5.1 thêm một dòng ghi `acr` là chuỗi `"1"|"2"|"3"` và token không có claim `tenant` (tenant lấy từ `iss`); mục A.5 không cần đổi.
+- [x] **Step 2: Chạy để thấy lỗi biên dịch/FAIL:** `mvn test -Dtest=NimbusAccessTokenIssuerTest`. Expected: FAIL (compile error vì `AccessClaims` còn tham số `tenant`).
+- [x] **Step 3: Sửa `AccessClaims`**: bỏ `tenant`, thêm `public static final String AUDIENCE = "ticket-platform"`, cập nhật javadoc.
+- [x] **Step 4: Sửa `NimbusAccessTokenIssuer`**: thêm `.audience(AccessClaims.AUDIENCE)`, đổi `.claim("channel", ...)` thành `.claim("chn", ...)`, bỏ `.claim("tenant", ...)`, cập nhật javadoc liệt kê claim.
+- [x] **Step 5: Sửa `TokenService.accessToken(...)`**: bỏ tham số `tenant`, cập nhật hai chỗ gọi (trong `issue` và `refresh`) và lời gọi `new AccessClaims(...)`. `RefreshData.tenantCode` vẫn giữ (dùng cho issuer).
+- [x] **Step 6: Đổi `AuthService.ACR_OTP` từ `"loa1"` sang `"1"`** và sửa javadoc tương ứng (`acr "1" = một yếu tố (OTP)`).
+- [x] **Step 7: Chạy toàn bộ:** `mvn test`. Expected: PASS, gồm cả `OtpLoginFlowTest` (`FakeIssuer` chỉ lưu `AccessClaims` nên không bị ảnh hưởng ngoài việc biên dịch).
+- [x] **Step 8: Cập nhật tài liệu** trong `CLAUDE.md`: mục 5.1 thêm một dòng ghi `acr` là chuỗi `"1"|"2"|"3"` và token không có claim `tenant` (tenant lấy từ `iss`); mục A.5 không cần đổi.
 
 ---
 
@@ -79,20 +79,20 @@
 - Produces: `Fakes.MemoryDenylist.users: Map<UUID, Instant>` (public, để test đọc).
 - Consumes: `SessionService` đã có `denylist`, `clock`, `accessTokenTtl`, `unitOfWork`.
 
-- [ ] **Step 1: Viết test adapter** `RedisSessionDenylistTest` với `StringRedisTemplate` mock và `ValueOperations<String,String>` mock:
+- [x] **Step 1: Viết test adapter** `RedisSessionDenylistTest` với `StringRedisTemplate` mock và `ValueOperations<String,String>` mock:
   - `deny_user_ghi_khoa_idn_deny_uid_voi_epoch_giay_va_ttl`: `denyUser(uid, Instant.ofEpochSecond(1_800_000_000L), Duration.ofMinutes(15))` khi `get("idn:deny:uid:"+uid)` trả `null` → `verify(ops).set("idn:deny:uid:"+uid, "1800000000", Duration.ofMinutes(15))`.
   - `moc_uid_chi_tien_len`: `get(...)` trả `"1800000500"`, gọi `denyUser` với mốc `1_800_000_000` → `verify(ops, never()).set(anyString(), anyString(), any(Duration.class))`.
   - `user_denied_since_doc_lai_moc`: `get(...)` trả `"1800000000"` → `userDeniedSince(uid)` = `Optional.of(Instant.ofEpochSecond(1_800_000_000L))`; trả `null` → `Optional.empty()`.
-- [ ] **Step 2: Viết test luồng** `RevokeAllTest` với `Wiring w`:
+- [x] **Step 2: Viết test luồng** `RevokeAllTest` với `Wiring w`:
   - `thu_hoi_moi_phien_dat_moc_uid_va_deny_sid`: đăng nhập OTP như `OtpLoginFlowTest` (helper riêng trong lớp test: gọi `w.auth.requestLoginOtp(new RequestOtpCommand("CUSTOMER","0912345678","1.2.3.4"))` rồi `w.auth.loginWithOtp(new OtpLoginCommand("CUSTOMER","0912345678", w.sender.lastCode,"APP","dev-1","1.2.3.4","req-1", List.of()))`), lấy `userId = result.userId()`, `sid = w.issuer.last.sessionId()`; `w.sessions.revokeAll(userId, "LOGOUT_ALL")`; assert `w.denylist.denied` chứa `sid`, `w.denylist.users.get(userId)` = `w.clock.instant()`, `w.sessions.findActive(sid)` rỗng.
   - `thu_hoi_moi_phien_ke_ca_khi_khong_con_phien_van_dat_moc_uid`: gọi `w.sessions.revokeAll(UUID.randomUUID(), "ACCOUNT_DISABLED")` cho người chưa từng có phiên → `w.denylist.users` có đúng mốc `w.clock.instant()` cho uid đó.
-- [ ] **Step 3: Chạy để thấy lỗi:** `mvn test -Dtest='RedisSessionDenylistTest,RevokeAllTest'`. Expected: FAIL (compile error: `denyUser`/`userDeniedSince`/`users` chưa có).
-- [ ] **Step 4: Thêm hai phương thức vào `SessionDenylistPort`** với javadoc nêu quy tắc cho gateway: "token bị từ chối nếu `iat <= mốc`; key hết hạn sau `ttl` vì mọi token cũ đã tự hết hạn".
-- [ ] **Step 5: Cài đặt trong `RedisSessionDenylist`:** hằng `USER_PREFIX = "idn:deny:uid:"`; `denyUser` đọc giá trị hiện có, chỉ `set` khi chưa có hoặc nhỏ hơn mốc mới (đọc-rồi-ghi là đủ vì hai lần thu hồi sát nhau cùng đặt mốc xấp xỉ nhau; ghi chú điều này bằng một dòng comment); `userDeniedSince` parse epoch giây.
-- [ ] **Step 6: Cập nhật `Fakes.MemoryDenylist`:** thêm `public final Map<UUID, Instant> users = new HashMap<>()`, cài `denyUser` (chỉ tiến lên) và `userDeniedSince`.
-- [ ] **Step 7: Sửa `SessionService.revokeAll`:** trong `unitOfWork.run`, gọi `denylist.denyUser(userId, clock.instant(), accessTokenTtl)` **trước** vòng `forEach(revokeInternal)` để mốc được đặt kể cả khi `findActiveByUser` trả rỗng.
-- [ ] **Step 8: Chạy test mới rồi toàn bộ:** `mvn test -Dtest='RedisSessionDenylistTest,RevokeAllTest'` rồi `mvn test`. Expected: PASS.
-- [ ] **Step 9: Cập nhật tài liệu** trong `CLAUDE.md`: mục 5.3 ghi rõ giá trị key `idn:deny:uid:{uid}` là epoch giây và quy tắc gateway `iat <= mốc` thì từ chối; mục A.5 thêm dòng "denylist `uid` đã có; denylist `jti` chưa có (chưa có use case)".
+- [x] **Step 3: Chạy để thấy lỗi:** `mvn test -Dtest='RedisSessionDenylistTest,RevokeAllTest'`. Expected: FAIL (compile error: `denyUser`/`userDeniedSince`/`users` chưa có).
+- [x] **Step 4: Thêm hai phương thức vào `SessionDenylistPort`** với javadoc nêu quy tắc cho gateway: "token bị từ chối nếu `iat <= mốc`; key hết hạn sau `ttl` vì mọi token cũ đã tự hết hạn".
+- [x] **Step 5: Cài đặt trong `RedisSessionDenylist`:** hằng `USER_PREFIX = "idn:deny:uid:"`; `denyUser` đọc giá trị hiện có, chỉ `set` khi chưa có hoặc nhỏ hơn mốc mới (đọc-rồi-ghi là đủ vì hai lần thu hồi sát nhau cùng đặt mốc xấp xỉ nhau; ghi chú điều này bằng một dòng comment); `userDeniedSince` parse epoch giây.
+- [x] **Step 6: Cập nhật `Fakes.MemoryDenylist`:** thêm `public final Map<UUID, Instant> users = new HashMap<>()`, cài `denyUser` (chỉ tiến lên) và `userDeniedSince`.
+- [x] **Step 7: Sửa `SessionService.revokeAll`:** trong `unitOfWork.run`, gọi `denylist.denyUser(userId, clock.instant(), accessTokenTtl)` **trước** vòng `forEach(revokeInternal)` để mốc được đặt kể cả khi `findActiveByUser` trả rỗng.
+- [x] **Step 8: Chạy test mới rồi toàn bộ:** `mvn test -Dtest='RedisSessionDenylistTest,RevokeAllTest'` rồi `mvn test`. Expected: PASS.
+- [x] **Step 9: Cập nhật tài liệu** trong `CLAUDE.md`: mục 5.3 ghi rõ giá trị key `idn:deny:uid:{uid}` là epoch giây và quy tắc gateway `iat <= mốc` thì từ chối; mục A.5 thêm dòng "denylist `uid` đã có; denylist `jti` chưa có (chưa có use case)".
 
 ---
 
@@ -102,9 +102,9 @@ Thêm `SessionDenylistPort.denyToken(String jti, Duration ttl)` ghi `idn:deny:jt
 
 ## Kiểm tra cuối
 
-- [ ] `mvn test` toàn bộ pass.
-- [ ] `mvn test -Dtest='ArchitectureTest,ModulithTest'` pass (không phụ thuộc chéo module mới).
-- [ ] `grep -rn '"tenant"\|"channel"\|loa1' src/main` không còn kết quả liên quan đến claim token.
+- [x] `mvn test` toàn bộ pass.
+- [x] `mvn test -Dtest='ArchitectureTest,ModulithTest'` pass (không phụ thuộc chéo module mới).
+- [x] `grep -rn '"tenant"\|"channel"\|loa1' src/main` không còn kết quả liên quan đến claim token.
 
 ## Self-review
 
