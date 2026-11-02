@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -14,8 +16,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import vn.hsr.ticket.identity.policy.api.TenantPolicy;
 import vn.hsr.ticket.identity.policy.domain.PolicyFormatException;
+import vn.hsr.ticket.identity.policy.domain.StoredPolicy;
 import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantPolicyRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.yaml.YamlPolicyParser;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 
 /** Policy seed đọc được từ PostgreSQL thật; chỉ bản ACTIVE được nạp, bản hỏng báo lỗi thay vì âm thầm bỏ qua. */
 @Testcontainers
@@ -71,5 +76,39 @@ class TenantPolicyJdbcIntegrationTest {
                 .param("t", advertiser).update();
         assertThatThrownBy(() -> repository.findActive(advertiser, TenantPolicy.defaults("ADVERTISER")))
                 .isInstanceOf(PolicyFormatException.class);
+    }
+
+    @Test
+    void cong_bo_luu_tru_ban_cu_va_trung_version_bao_xung_dot() {
+        int tenantId = jdbc.sql("INSERT INTO identity.tenant (tenant_code, realm_type, issuer) "
+                        + "VALUES ('ticket-policy-it', 'CUSTOMER', 'http://localhost/t/ticket-policy-it') RETURNING id")
+                .query(Integer.class).single();
+        UUID actor = UUID.randomUUID();
+        Instant at = Instant.parse("2026-11-02T03:00:00Z");
+        assertThat(repository.maxVersion(tenantId)).isZero();
+
+        repository.activate(tenantId, new StoredPolicy(1, StoredPolicy.ACTIVE, "session: { maxActivePerUser: 2 }",
+                actor, at, at));
+        repository.activate(tenantId, new StoredPolicy(2, StoredPolicy.ACTIVE, "session: { maxActivePerUser: 4 }",
+                actor, at.plusSeconds(60), at.plusSeconds(60)));
+
+        assertThat(repository.maxVersion(tenantId)).isEqualTo(2);
+        assertThat(repository.lockActive(tenantId)).get().satisfies(p -> {
+            assertThat(p.version()).isEqualTo(2);
+            assertThat(p.createdBy()).isEqualTo(actor);
+            assertThat(p.createdAt()).isEqualTo(at.plusSeconds(60));
+        });
+        assertThat(repository.history(tenantId))
+                .extracting(StoredPolicy::version, StoredPolicy::status, StoredPolicy::yaml)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(2, "ACTIVE", null),
+                        org.assertj.core.groups.Tuple.tuple(1, "ARCHIVED", null));
+        assertThat(repository.findVersion(tenantId, 1)).get()
+                .satisfies(p -> assertThat(p.yaml()).isEqualTo("session: { maxActivePerUser: 2 }"));
+        assertThat(repository.findActive(tenantId, TenantPolicy.defaults("CUSTOMER"))).get()
+                .satisfies(p -> assertThat(p.session().maxActivePerUser()).isEqualTo(4));
+
+        assertThatThrownBy(() -> repository.activate(tenantId, new StoredPolicy(2, StoredPolicy.ACTIVE, "{}", actor,
+                at, at)))
+                .satisfies(e -> assertThat(((DomainException) e).error()).isEqualTo(IdentityError.VERSION_CONFLICT));
     }
 }

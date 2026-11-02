@@ -301,7 +301,7 @@ class StaffBrokerServiceTest {
 
     @Test
     void policy_tat_jit_thi_chi_nhan_vien_tao_truoc_moi_dang_nhap_duoc() {
-        w.policyRepository.yaml.put(1, "sso:\n  jitProvision: false\n");
+        w.policyRepository.put(1, "sso:\n  jitProvision: false\n");
         identity = new StaffIdentity(ISSUER, "sub-2", "B", "NV002", null, List.of(), List.of("mfa"));
 
         assertThatThrownBy(() -> broker.completeLogin("c", begin()))
@@ -315,7 +315,7 @@ class StaffBrokerServiceTest {
 
     @Test
     void policy_quyet_dinh_amr_bat_buoc_va_thoi_han_phien() {
-        w.policyRepository.yaml.put(1, "sso:\n  requireAmr: [mfa, hwk]\nsession:\n  absoluteTtl: 4h\n");
+        w.policyRepository.put(1, "sso:\n  requireAmr: [mfa, hwk]\nsession:\n  absoluteTtl: 4h\n");
 
         assertThatThrownBy(() -> broker.completeLogin("c", begin()))
                 .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));

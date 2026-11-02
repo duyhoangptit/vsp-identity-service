@@ -104,7 +104,7 @@ class PartnerLoginTest {
 
     @Test
     void scope_phien_doi_tac_lay_theo_policy_cua_kenh() {
-        w.policyRepository.yaml.put(1, "partnerChannels:\n  MOMO: { scopes: [booking:self, profile:read] }\n");
+        w.policyRepository.put(1, "partnerChannels:\n  MOMO: { scopes: [booking:self, profile:read] }\n");
         registerByPhone();
         partnerReturns("momo-1", verifiedPhone("+84912345678"));
 

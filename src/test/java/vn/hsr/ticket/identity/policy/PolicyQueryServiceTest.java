@@ -28,7 +28,7 @@ class PolicyQueryServiceTest {
     @Test
     void doi_policy_co_hieu_luc_sau_ttl_cache() {
         assertThat(service.forTenant(2).session().maxActivePerUser()).isEqualTo(3);
-        repository.yaml.put(2, "session:\n  maxActivePerUser: 2\n");
+        repository.put(2, "session:\n  maxActivePerUser: 2\n");
 
         assertThat(service.forTenant(2).session().maxActivePerUser()).isEqualTo(3);
         clock.advance(Duration.ofSeconds(61));
@@ -37,10 +37,10 @@ class PolicyQueryServiceTest {
 
     @Test
     void policy_moi_bi_hong_thi_giu_ban_da_nap_truoc() {
-        repository.yaml.put(2, "session:\n  maxActivePerUser: 2\n");
+        repository.put(2, "session:\n  maxActivePerUser: 2\n");
         assertThat(service.forTenant(2).session().maxActivePerUser()).isEqualTo(2);
 
-        repository.yaml.put(2, "session:\n  maxActivePerUser: 0\n");
+        repository.put(2, "session:\n  maxActivePerUser: 0\n");
         clock.advance(Duration.ofSeconds(61));
 
         assertThat(service.forTenant(2).session().maxActivePerUser()).isEqualTo(2);
@@ -48,7 +48,7 @@ class PolicyQueryServiceTest {
 
     @Test
     void policy_hong_ngay_tu_dau_thi_dung_mac_dinh() {
-        repository.yaml.put(2, "sso:\n  requireAmr: []\n");
+        repository.put(2, "sso:\n  requireAmr: []\n");
 
         assertThat(service.forTenant(2)).isEqualTo(TenantPolicy.defaults("STAFF"));
     }

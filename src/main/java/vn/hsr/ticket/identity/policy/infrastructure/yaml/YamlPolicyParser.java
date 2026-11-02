@@ -15,19 +15,21 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 import org.yaml.snakeyaml.error.YAMLException;
 import vn.hsr.ticket.identity.policy.api.TenantPolicy;
 import vn.hsr.ticket.identity.policy.domain.PolicyFormatException;
+import vn.hsr.ticket.identity.policy.domain.PolicyParserPort;
 
 /**
  * Đọc YAML policy (CLAUDE.md mục 6) thành {@link TenantPolicy}. Chỉ đọc khối đang dùng, trường thiếu lấy từ
  * {@code base}; khối và trường khác được bỏ qua. Thời lượng dạng {@code <số><ms|s|m|h|d>} ({@code m} là phút).
  * Sai kiểu hoặc ngoài miền thì ném {@link PolicyFormatException} nêu tên trường.
  */
-public class YamlPolicyParser {
+public class YamlPolicyParser implements PolicyParserPort {
 
     private static final Pattern DURATION = Pattern.compile("(\\d{1,9})(ms|s|m|h|d)");
     private static final Pattern SCOPE = Pattern.compile("[a-z][a-z0-9_.-]*(:[a-z0-9_.*-]+)?");
     private static final Pattern CHANNEL = Pattern.compile("[A-Z][A-Z0-9_]{0,15}");
     private static final int MAX_SESSIONS = 100;
 
+    @Override
     public TenantPolicy parse(String yaml, int version, TenantPolicy base) {
         Map<String, Object> root = load(yaml);
         Map<String, Object> session = section(root, "session");

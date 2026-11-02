@@ -43,6 +43,7 @@ import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
 import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
 import vn.hsr.ticket.identity.policy.domain.RealmType;
 import vn.hsr.ticket.identity.policy.api.TenantPolicy;
+import vn.hsr.ticket.identity.policy.domain.StoredPolicy;
 import vn.hsr.ticket.identity.policy.domain.Tenant;
 import vn.hsr.ticket.identity.policy.domain.TenantPolicyRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.yaml.YamlPolicyParser;
@@ -332,14 +333,71 @@ public final class Fakes {
         }
     }
 
-    /** Policy ACTIVE dạng YAML theo tenant id, đọc bằng parser thật; không có dòng thì dùng mặc định. */
-    public static final class MemoryTenantPolicyRepository implements TenantPolicyRepository {
-        public final Map<Integer, String> yaml = new HashMap<>();
+    /** Các version {@code tenant_policy} theo tenant id, YAML đọc bằng parser thật; không có bản ACTIVE thì mặc định. */
+    public static final class MemoryTenantPolicyRepository implements TenantPolicyRepository, Rollbackable {
+        private final Map<Integer, List<StoredPolicy>> byTenant = new HashMap<>();
         private final YamlPolicyParser parser = new YamlPolicyParser();
+
+        /** Công bố {@code yaml} thành version ACTIVE mới (như admin chạy SQL), không kiểm hợp lệ. */
+        public void put(int tenantId, String yaml) {
+            activate(tenantId, new StoredPolicy(maxVersion(tenantId) + 1, StoredPolicy.ACTIVE, yaml, null,
+                    java.time.Instant.EPOCH, java.time.Instant.EPOCH));
+        }
 
         @Override
         public Optional<TenantPolicy> findActive(int tenantId, TenantPolicy base) {
-            return Optional.ofNullable(yaml.get(tenantId)).map(y -> parser.parse(y, 1, base));
+            return findActiveDocument(tenantId).map(p -> parser.parse(p.yaml(), p.version(), base));
+        }
+
+        @Override
+        public Optional<StoredPolicy> findActiveDocument(int tenantId) {
+            return versions(tenantId).stream().filter(p -> StoredPolicy.ACTIVE.equals(p.status())).findFirst();
+        }
+
+        @Override
+        public Optional<StoredPolicy> lockActive(int tenantId) {
+            return findActiveDocument(tenantId);
+        }
+
+        @Override
+        public Optional<StoredPolicy> findVersion(int tenantId, int version) {
+            return versions(tenantId).stream().filter(p -> p.version() == version).findFirst();
+        }
+
+        @Override
+        public List<StoredPolicy> history(int tenantId) {
+            return versions(tenantId).stream()
+                    .sorted(java.util.Comparator.comparingInt(StoredPolicy::version).reversed())
+                    .map(p -> new StoredPolicy(p.version(), p.status(), null, p.createdBy(), p.createdAt(),
+                            p.effectiveFrom()))
+                    .toList();
+        }
+
+        @Override
+        public int maxVersion(int tenantId) {
+            return versions(tenantId).stream().mapToInt(StoredPolicy::version).max().orElse(0);
+        }
+
+        @Override
+        public void activate(int tenantId, StoredPolicy policy) {
+            List<StoredPolicy> list = byTenant.computeIfAbsent(tenantId, k -> new ArrayList<>());
+            list.replaceAll(p -> StoredPolicy.ACTIVE.equals(p.status()) ? new StoredPolicy(p.version(),
+                    StoredPolicy.ARCHIVED, p.yaml(), p.createdBy(), p.createdAt(), p.effectiveFrom()) : p);
+            list.add(policy);
+        }
+
+        @Override
+        public Runnable snapshot() {
+            Map<Integer, List<StoredPolicy>> copy = new HashMap<>();
+            byTenant.forEach((k, v) -> copy.put(k, new ArrayList<>(v)));
+            return () -> {
+                byTenant.clear();
+                byTenant.putAll(copy);
+            };
+        }
+
+        private List<StoredPolicy> versions(int tenantId) {
+            return byTenant.getOrDefault(tenantId, List.of());
         }
     }
 

@@ -49,6 +49,11 @@ public class PolicyQueryService implements PolicyApi {
         return forTenant(tenants.requireByCode(tenantCode).id());
     }
 
+    /** Bỏ bản cache của tenant, lần đọc sau nạp lại từ DB (gọi sau khi công bố policy). */
+    public void evict(int tenantId) {
+        byTenant.remove(tenantId);
+    }
+
     private TenantPolicy load(TenantView tenant, Entry previous) {
         TenantPolicy base = TenantPolicy.defaults(tenant.realmType());
         TenantPolicy policy;

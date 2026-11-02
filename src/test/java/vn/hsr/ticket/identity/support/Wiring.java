@@ -68,7 +68,8 @@ public final class Wiring {
 
     /** @param consentCatalogCheck {@code false}: như cấu hình tạm tắt đối chiếu consent với danh mục passenger */
     public Wiring(boolean consentCatalogCheck) {
-        uow.register(accountRepository, sessionRepository, credentialRepository, outbox, federation, deviceRepository);
+        uow.register(accountRepository, sessionRepository, credentialRepository, outbox, federation, deviceRepository,
+                policyRepository);
         var cipher = new Fakes.HmacCipher();
         var limiter = new Fakes.CountingRateLimiter();
         tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));

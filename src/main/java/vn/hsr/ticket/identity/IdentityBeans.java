@@ -60,10 +60,13 @@ import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
 import vn.hsr.ticket.identity.mfa.infrastructure.client.LoggingOtpSender;
 import vn.hsr.ticket.identity.mfa.infrastructure.client.NotificationOtpSender;
 import vn.hsr.ticket.identity.mfa.infrastructure.redis.RedisOtpStore;
+import vn.hsr.ticket.identity.policy.api.PolicyAdminApi;
 import vn.hsr.ticket.identity.policy.api.PolicyApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.application.PolicyAdminService;
 import vn.hsr.ticket.identity.policy.application.PolicyQueryService;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
+import vn.hsr.ticket.identity.policy.domain.PolicyParserPort;
 import vn.hsr.ticket.identity.policy.domain.TenantPolicyRepository;
 import vn.hsr.ticket.identity.policy.domain.TenantRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantPolicyRepository;
@@ -199,13 +202,24 @@ public class IdentityBeans {
     }
 
     @Bean
-    TenantPolicyRepository tenantPolicyRepository(JdbcClient jdbc) {
-        return new JdbcTenantPolicyRepository(jdbc, new YamlPolicyParser());
+    PolicyParserPort policyParser() {
+        return new YamlPolicyParser();
     }
 
     @Bean
-    PolicyApi policyApi(TenantPolicyRepository repository, TenantApi tenants, Clock clock) {
+    TenantPolicyRepository tenantPolicyRepository(JdbcClient jdbc, PolicyParserPort parser) {
+        return new JdbcTenantPolicyRepository(jdbc, parser);
+    }
+
+    @Bean
+    PolicyQueryService policyApi(TenantPolicyRepository repository, TenantApi tenants, Clock clock) {
         return new PolicyQueryService(repository, tenants, clock, Duration.ofSeconds(60));
+    }
+
+    @Bean
+    PolicyAdminApi policyAdminApi(TenantPolicyRepository repository, PolicyParserPort parser, TenantApi tenants,
+                                  PolicyQueryService policies, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new PolicyAdminService(repository, parser, tenants, policies, outbox, uow, clock);
     }
 
     // ---- account
