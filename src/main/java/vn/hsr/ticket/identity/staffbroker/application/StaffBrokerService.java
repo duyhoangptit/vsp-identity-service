@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import vn.hsr.ticket.identity.account.api.AccountApi;
@@ -15,7 +16,9 @@ import vn.hsr.ticket.identity.account.api.AccountView;
 import vn.hsr.ticket.identity.auth.api.LoginSucceededPayload;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
+import vn.hsr.ticket.identity.policy.api.PolicyApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.api.TenantPolicy;
 import vn.hsr.ticket.identity.policy.api.TenantView;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.session.api.OpenSessionCommand;
@@ -42,14 +45,15 @@ import vn.hsr.ticket.identity.token.api.TokenPair;
 
 /**
  * SSO nhân viên qua authentik (CLAUDE.md mục 6 khối ticket-staff, mục 7.4): MFA do authentik thực thi, ở đây chỉ
- * kiểm {@code amr}. Phiên tuyệt đối 8 giờ (BR-101).
- * TODO(policy-engine): {@code requireAmr}, {@code absoluteTtl}, {@code jitProvision} đọc từ tenant_policy YAML.
+ * kiểm {@code amr}. Theo policy của realm nhân viên: {@code sso.requireAmr} (mặc định {@code [mfa]}),
+ * {@code session.absoluteTtl} (mặc định 8 giờ, BR-101), {@code sso.jitProvision} (tắt thì chỉ nhân viên admin đã tạo
+ * trước mới đăng nhập được).
  */
 public class StaffBrokerService implements StaffBrokerApi {
 
     static final String PROVIDER = "AUTHENTIK";
     static final String ACR_MFA = "2";
-    static final String REQUIRED_AMR = "mfa";
+    /** Dự phòng khi policy không khai {@code session.absoluteTtl} (BR-101). */
     static final Duration STAFF_SESSION = Duration.ofHours(8);
     static final Duration STATE_TTL = Duration.ofMinutes(10);
     static final Duration CODE_TTL = Duration.ofSeconds(60);
@@ -65,6 +69,7 @@ public class StaffBrokerService implements StaffBrokerApi {
     private final SessionApi sessions;
     private final TokenApi tokens;
     private final TenantApi tenants;
+    private final PolicyApi policies;
     private final OidcClientPort oidc;
     private final SsoStorePort store;
     private final StaffProfileRepository profiles;
@@ -77,7 +82,7 @@ public class StaffBrokerService implements StaffBrokerApi {
 
     public StaffBrokerService(String staffTenant, String redirectUri, FederationApi federation, AccountApi accounts,
                               RbacApi rbac, SessionApi sessions, TokenApi tokens, TenantApi tenants,
-                              OidcClientPort oidc, SsoStorePort store, StaffProfileRepository profiles,
+                              PolicyApi policies, OidcClientPort oidc, SsoStorePort store, StaffProfileRepository profiles,
                               GroupRoleMappingRepository groupMappings, PiiCipherPort cipher, OutboxPort outbox,
                               UnitOfWorkPort unitOfWork, Clock clock) {
         this.staffTenant = staffTenant;
@@ -88,6 +93,7 @@ public class StaffBrokerService implements StaffBrokerApi {
         this.sessions = sessions;
         this.tokens = tokens;
         this.tenants = tenants;
+        this.policies = policies;
         this.oidc = oidc;
         this.store = store;
         this.profiles = profiles;
@@ -137,7 +143,8 @@ public class StaffBrokerService implements StaffBrokerApi {
         SsoState pending = store.takeState(state).orElseThrow(() -> new DomainException(IdentityError.UNAUTHENTICATED));
         IdpConfigView idp = idp();
         StaffIdentity identity = oidc.exchange(idp, redirectUri, code, pending.codeVerifier(), pending.nonce());
-        if (identity.amr() == null || !identity.amr().contains(REQUIRED_AMR)) {
+        TenantPolicy policy = policies.forTenantCode(staffTenant);
+        if (identity.amr() == null || !identity.amr().containsAll(policy.sso().requireAmr())) {
             throw new DomainException(IdentityError.FORBIDDEN, "Tài khoản chưa xác thực nhiều lớp (MFA) ở IdP");
         }
         TenantView tenant = tenants.requireByCode(staffTenant);
@@ -146,7 +153,7 @@ public class StaffBrokerService implements StaffBrokerApi {
         }
         UUID sessionId = unitOfWork.execute(() -> {
             UUID userId = federation.findUser(staffTenant, PROVIDER, identity.issuer(), identity.subject())
-                    .orElseGet(() -> linkOrProvision(identity));
+                    .orElseGet(() -> linkOrProvision(identity, policy.sso().jitProvision()));
             AccountView account = accounts.findById(userId).orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
             if (!account.active()) {
                 throw new DomainException(IdentityError.ACCOUNT_LOCKED);
@@ -156,7 +163,8 @@ public class StaffBrokerService implements StaffBrokerApi {
             // Đăng nhập này đã qua MFA ở IdP (kiểm amr ở trên): vai trò nhạy cảm đang chờ MFA có hiệu lực từ đây.
             rbac.activatePendingMfa(userId);
             SessionView session = sessions.open(new OpenSessionCommand(userId, tenant.id(), pending.channel(), null,
-                    List.of("fed", "mfa"), 2, STAFF_SESSION));
+                    List.of("fed", "mfa"), 2,
+                    Objects.requireNonNullElse(policy.session().absoluteTtl(), STAFF_SESSION)));
             accounts.recordLogin(userId);
             federation.recordLogin(staffTenant, PROVIDER, identity.issuer(), identity.subject());
             outbox.append(OutboxPort.OutboxMessage.of("AuthSession", session.id().toString(), Topics.LOGIN_SUCCEEDED,
@@ -218,9 +226,9 @@ public class StaffBrokerService implements StaffBrokerApi {
     /**
      * Lần SSO đầu của danh tính IdP này: mã nhân viên khớp tài khoản admin tạo trước thì gắn vào tài khoản đó và kích
      * hoạt (giữ vai trò đã gán trước); mã đã thuộc tài khoản gắn với danh tính SSO khác thì từ chối (để admin xử lý,
-     * không tự gộp tài khoản); không có thì tạo mới (JIT).
+     * không tự gộp tài khoản); không có thì tạo mới (JIT), hoặc từ chối nếu policy tắt {@code sso.jitProvision}.
      */
-    private UUID linkOrProvision(StaffIdentity identity) {
+    private UUID linkOrProvision(StaffIdentity identity, boolean jitProvision) {
         String code = StaffNames.employeeCode(identity.employeeCode());
         if (code != null) {
             var existing = profiles.findUserIdByEmployeeCode(code);
@@ -234,6 +242,9 @@ public class StaffBrokerService implements StaffBrokerApi {
                 accounts.activateProvisioned(userId);
                 return userId;
             }
+        }
+        if (!jitProvision) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Tài khoản nhân viên chưa được tạo, liên hệ quản trị");
         }
         return provision(identity);
     }

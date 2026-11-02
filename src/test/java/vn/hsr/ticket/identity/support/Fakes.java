@@ -42,7 +42,10 @@ import vn.hsr.ticket.identity.mfa.domain.OtpRecord;
 import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
 import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
 import vn.hsr.ticket.identity.policy.domain.RealmType;
+import vn.hsr.ticket.identity.policy.api.TenantPolicy;
 import vn.hsr.ticket.identity.policy.domain.Tenant;
+import vn.hsr.ticket.identity.policy.domain.TenantPolicyRepository;
+import vn.hsr.ticket.identity.policy.infrastructure.yaml.YamlPolicyParser;
 import vn.hsr.ticket.identity.policy.domain.TenantRepository;
 import vn.hsr.ticket.identity.session.domain.AuthSession;
 import vn.hsr.ticket.identity.account.domain.ConsentCatalogPort;
@@ -326,6 +329,17 @@ public final class Fakes {
                     .filter(a -> a.identifiers().stream().anyMatch(i -> i.type() == type
                             && java.util.Arrays.equals(i.valueHash(), valueHash)))
                     .findFirst();
+        }
+    }
+
+    /** Policy ACTIVE dạng YAML theo tenant id, đọc bằng parser thật; không có dòng thì dùng mặc định. */
+    public static final class MemoryTenantPolicyRepository implements TenantPolicyRepository {
+        public final Map<Integer, String> yaml = new HashMap<>();
+        private final YamlPolicyParser parser = new YamlPolicyParser();
+
+        @Override
+        public Optional<TenantPolicy> findActive(int tenantId, TenantPolicy base) {
+            return Optional.ofNullable(yaml.get(tenantId)).map(y -> parser.parse(y, 1, base));
         }
     }
 

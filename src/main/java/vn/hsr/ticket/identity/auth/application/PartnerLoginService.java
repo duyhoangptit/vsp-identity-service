@@ -24,6 +24,7 @@ import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.federation.api.OidcClientApi;
 import vn.hsr.ticket.identity.federation.api.OidcClientApi.OidcIdentity;
+import vn.hsr.ticket.identity.policy.api.PolicyApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.policy.api.TenantView;
 import vn.hsr.ticket.identity.session.api.SessionApi;
@@ -38,13 +39,12 @@ import vn.hsr.ticket.identity.token.api.TokenApi;
  * Webview đối tác qua OIDC (authorization code + PKCE). Khoá liên kết là {@code (PARTNER_OIDC, issuer, subject)};
  * lần đầu khớp tài khoản theo SĐT đối tác đã xác thực ({@code phone_number} + {@code phone_number_verified}, đổi tên
  * qua {@code attribute_mapping} với khoá {@code phone}, {@code phoneVerified}). Phiên luôn hạn chế: scope
- * {@link #PARTNER_SCOPE}, {@code amr=[fed]}, {@code acr=1}, kênh ({@code chn}) là mã đối tác.
- * TODO(policy-engine): scope theo {@code partnerChannels.<KÊNH>.scopes} của policy.
+ * theo {@code partnerChannels.<KÊNH>.scopes} của policy (mặc định {@code booking:self}), {@code amr=[fed]},
+ * {@code acr=1}, kênh ({@code chn}) là mã đối tác.
  */
 public class PartnerLoginService implements PartnerLoginApi {
 
     static final String PROVIDER = "PARTNER_OIDC";
-    static final String PARTNER_SCOPE = "booking:self";
     static final Duration STATE_TTL = Duration.ofMinutes(10);
     static final Duration TICKET_TTL = Duration.ofMinutes(10);
 
@@ -53,6 +53,7 @@ public class PartnerLoginService implements PartnerLoginApi {
     private final FederationApi federation;
     private final AccountApi accounts;
     private final TenantApi tenants;
+    private final PolicyApi policies;
     private final RateLimiterPort rateLimiter;
     private final UnitOfWorkPort unitOfWork;
     private final String redirectUri;
@@ -61,13 +62,14 @@ public class PartnerLoginService implements PartnerLoginApi {
 
     public PartnerLoginService(OidcClientApi oidc, PartnerFlowStorePort store, FederationApi federation,
                                AccountApi accounts, SessionApi sessions, TokenApi tokens, TenantApi tenants,
-                               DeviceTrustPort devices, RateLimiterPort rateLimiter, OutboxPort outbox,
+                               PolicyApi policies, DeviceTrustPort devices, RateLimiterPort rateLimiter, OutboxPort outbox,
                                UnitOfWorkPort unitOfWork, Clock clock, String redirectUri) {
         this.oidc = oidc;
         this.store = store;
         this.federation = federation;
         this.accounts = accounts;
         this.tenants = tenants;
+        this.policies = policies;
         this.rateLimiter = rateLimiter;
         this.unitOfWork = unitOfWork;
         this.redirectUri = redirectUri;
@@ -141,13 +143,18 @@ public class PartnerLoginService implements PartnerLoginApi {
                     identity.phone(), ch, command.deviceRef(), command.requestId(), command.consents()));
             federation.link(tenant.code(), account.id(), PROVIDER, identity.issuer(), identity.subject());
             return loginSessions.start(account, tenant, ch, command.deviceRef(), command.requestId(), true,
-                    List.of("fed"), 1, "1", false, PARTNER_SCOPE);
+                    List.of("fed"), 1, "1", false, scopeOf(tenant, ch));
         });
     }
 
     private AuthResult start(AccountView account, TenantView tenant, String channel, CallbackCommand command) {
         return loginSessions.start(account, tenant, channel, command.deviceRef(), command.requestId(), false,
-                List.of("fed"), 1, "1", false, PARTNER_SCOPE);
+                List.of("fed"), 1, "1", false, scopeOf(tenant, channel));
+    }
+
+    /** {@code partnerChannels.<KÊNH>.scopes} của policy; kênh không khai thì {@code booking:self}. Không bao giờ rỗng. */
+    private String scopeOf(TenantView tenant, String channel) {
+        return String.join(" ", policies.forTenant(tenant.id()).partnerScopesOf(channel));
     }
 
     /** Chỉ tin SĐT đối tác đánh dấu đã xác thực; thiếu thì từ chối thay vì đoán. */

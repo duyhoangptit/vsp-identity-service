@@ -25,7 +25,6 @@ import vn.hsr.ticket.identity.auth.domain.PartnerFlowStorePort;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.federation.api.OidcClientApi;
 import vn.hsr.ticket.identity.federation.api.OidcClientApi.OidcIdentity;
-import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import vn.hsr.ticket.identity.shared.kernel.Topics;
@@ -41,8 +40,7 @@ class PartnerLoginTest {
     private final OidcClientApi oidc = mock(OidcClientApi.class);
     private final MemoryStore store = new MemoryStore();
     private final PartnerLoginService partners = new PartnerLoginService(oidc, store, w.federation, w.accounts,
-            w.sessions, w.tokens, new TenantQueryService(new Fakes.MemoryTenantRepository(), w.clock,
-            Duration.ofSeconds(60)), w.devices, new Fakes.CountingRateLimiter(), w.outbox, w.uow, w.clock,
+            w.sessions, w.tokens, w.tenants, w.policies, w.devices, new Fakes.CountingRateLimiter(), w.outbox, w.uow, w.clock,
             "https://ticket.test/partner/callback");
 
     PartnerLoginTest() {
@@ -102,6 +100,17 @@ class PartnerLoginTest {
         // Refresh giữ nguyên phạm vi hạn chế.
         w.tokens.refresh(result.tokens().refreshToken());
         assertThat(w.issuer.last.scope()).isEqualTo("booking:self");
+    }
+
+    @Test
+    void scope_phien_doi_tac_lay_theo_policy_cua_kenh() {
+        w.policyRepository.yaml.put(1, "partnerChannels:\n  MOMO: { scopes: [booking:self, profile:read] }\n");
+        registerByPhone();
+        partnerReturns("momo-1", verifiedPhone("+84912345678"));
+
+        login("MOMO");
+
+        assertThat(w.issuer.last.scope()).isEqualTo("booking:self profile:read");
     }
 
     @Test

@@ -60,10 +60,15 @@ import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
 import vn.hsr.ticket.identity.mfa.infrastructure.client.LoggingOtpSender;
 import vn.hsr.ticket.identity.mfa.infrastructure.client.NotificationOtpSender;
 import vn.hsr.ticket.identity.mfa.infrastructure.redis.RedisOtpStore;
+import vn.hsr.ticket.identity.policy.api.PolicyApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.application.PolicyQueryService;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
+import vn.hsr.ticket.identity.policy.domain.TenantPolicyRepository;
 import vn.hsr.ticket.identity.policy.domain.TenantRepository;
+import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantPolicyRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantRepository;
+import vn.hsr.ticket.identity.policy.infrastructure.yaml.YamlPolicyParser;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.rbac.infrastructure.scheduling.PendingMfaLockJob;
 import vn.hsr.ticket.identity.rbac.application.RbacService;
@@ -193,6 +198,16 @@ public class IdentityBeans {
         return new TenantQueryService(repository, clock, Duration.ofSeconds(60));
     }
 
+    @Bean
+    TenantPolicyRepository tenantPolicyRepository(JdbcClient jdbc) {
+        return new JdbcTenantPolicyRepository(jdbc, new YamlPolicyParser());
+    }
+
+    @Bean
+    PolicyApi policyApi(TenantPolicyRepository repository, TenantApi tenants, Clock clock) {
+        return new PolicyQueryService(repository, tenants, clock, Duration.ofSeconds(60));
+    }
+
     // ---- account
     @Bean
     UserAccountRepository userAccountRepository(JdbcClient jdbc) {
@@ -318,8 +333,8 @@ public class IdentityBeans {
     }
 
     @Bean
-    SessionPolicyPort sessionPolicies(TenantApi tenants) {
-        return new RealmSessionPolicyAdapter(tenants);
+    SessionPolicyPort sessionPolicies(PolicyApi policies) {
+        return new RealmSessionPolicyAdapter(policies);
     }
 
     // ---- token
@@ -348,8 +363,9 @@ public class IdentityBeans {
 
     // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
     @Bean
-    PendingMfaLockJob pendingMfaLockJob(RbacApi rbac) {
-        return new PendingMfaLockJob(rbac);
+    PendingMfaLockJob pendingMfaLockJob(RbacApi rbac, PolicyApi policies,
+                                        @Value("${identity.staff-tenant:ticket-staff}") String staffTenant) {
+        return new PendingMfaLockJob(rbac, policies, staffTenant);
     }
 
     @Bean
@@ -385,10 +401,10 @@ public class IdentityBeans {
     // ---- auth
     @Bean
     AuthApi authApi(AccountService accounts, MfaApi mfa, CredentialApi credentials, SessionApi sessions, TokenApi tokens, TenantApi tenants,
-                    RateLimiterPort limiter, RegistrationTicketPort tickets, MfaChallengeStorePort mfaChallenges,
-                    DeviceTrustPort devices, OutboxPort outbox, UnitOfWorkPort uow,
+                    PolicyApi policies, RateLimiterPort limiter, RegistrationTicketPort tickets,
+                    MfaChallengeStorePort mfaChallenges, DeviceTrustPort devices, OutboxPort outbox, UnitOfWorkPort uow,
                     Clock clock) {
-        return new AuthService(accounts, mfa, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
+        return new AuthService(accounts, mfa, credentials, sessions, tokens, tenants, policies, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
     }
 
     @Bean
@@ -476,11 +492,12 @@ public class IdentityBeans {
                                   @Value("${identity.sso.redirect-uri:http://localhost:8080/backoffice/v1/auth/sso/callback}")
                                   String redirectUri,
                                   FederationApi federation, AccountApi accounts, RbacApi rbac, SessionApi sessions,
-                                  TokenApi tokens, TenantApi tenants, OidcClientPort oidc, SsoStorePort store,
+                                  TokenApi tokens, TenantApi tenants, PolicyApi policies, OidcClientPort oidc,
+                                  SsoStorePort store,
                                   StaffProfileRepository profiles, GroupRoleMappingRepository groupMappings,
                                   PiiCipherPort cipher, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
         return new StaffBrokerService(staffTenant, redirectUri, federation, accounts, rbac, sessions, tokens,
-                tenants, oidc, store, profiles, groupMappings, cipher, outbox, uow, clock);
+                tenants, policies, oidc, store, profiles, groupMappings, cipher, outbox, uow, clock);
     }
 
     @Bean
@@ -542,10 +559,11 @@ public class IdentityBeans {
     @Bean
     PartnerLoginApi partnerLoginApi(OidcClientApi oidc, PartnerFlowStorePort store, FederationApi federation,
                                     AccountApi accounts, SessionApi sessions, TokenApi tokens, TenantApi tenants,
-                                    DeviceTrustPort devices, RateLimiterPort limiter, OutboxPort outbox,
-                                    UnitOfWorkPort uow, Clock clock, IdentityProperties props) {
+                                    PolicyApi policies, DeviceTrustPort devices, RateLimiterPort limiter,
+                                    OutboxPort outbox, UnitOfWorkPort uow, Clock clock, IdentityProperties props) {
         String redirectUri = props.partner() == null ? null : props.partner().redirectUri();
-        return new PartnerLoginService(oidc, store, federation, accounts, sessions, tokens, tenants, devices, limiter,
+        return new PartnerLoginService(oidc, store, federation, accounts, sessions, tokens, tenants, policies, devices,
+                limiter,
                 outbox, uow, clock, redirectUri);
     }
 

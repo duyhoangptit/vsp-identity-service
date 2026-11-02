@@ -49,7 +49,9 @@ import vn.hsr.ticket.identity.auth.api.AuthApi;
 import vn.hsr.ticket.identity.shared.port.RateLimiterPort;
 import vn.hsr.ticket.identity.auth.infrastructure.web.AuthController;
 import vn.hsr.ticket.identity.mfa.api.OtpIssued;
+import vn.hsr.ticket.identity.policy.api.PolicyApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.application.PolicyQueryService;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.policy.domain.RealmType;
 import vn.hsr.ticket.identity.policy.domain.Tenant;
@@ -111,6 +113,12 @@ class SecurityChainTest {
                 }
             };
             return new TenantQueryService(repository, Clock.systemUTC(), Duration.ofSeconds(60));
+        }
+
+        @Bean
+        PolicyApi policyApi(TenantApi tenants) {
+            return new PolicyQueryService((tenantId, base) -> Optional.empty(), tenants, Clock.systemUTC(),
+                    Duration.ofSeconds(60));
         }
     }
 

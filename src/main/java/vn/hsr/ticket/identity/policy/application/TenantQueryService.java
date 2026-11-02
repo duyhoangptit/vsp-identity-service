@@ -14,8 +14,7 @@ import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 
 /**
  * Tra cứu tenant. Dữ liệu ít đổi nên cache trong bộ nhớ có TTL (CLAUDE.md mục 6: 60 giây), để tenant bị vô hiệu
- * hay đổi issuer có hiệu lực mà không cần khởi động lại.
- * TODO(policy-engine): nạp {@code tenant_policy} YAML có version (CLAUDE.md mục 6) thay cho cấu hình tĩnh.
+ * hay đổi issuer có hiệu lực mà không cần khởi động lại. Policy YAML của tenant do {@link PolicyQueryService} nạp.
  */
 public class TenantQueryService implements TenantApi {
 

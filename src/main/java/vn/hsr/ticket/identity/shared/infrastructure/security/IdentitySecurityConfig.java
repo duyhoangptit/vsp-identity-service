@@ -20,6 +20,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import tools.jackson.databind.json.JsonMapper;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.api.PolicyApi;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.session.api.SessionApi;
 import vn.hsr.ticket.identity.token.api.VerificationKeysApi;
@@ -65,8 +66,10 @@ public class IdentitySecurityConfig {
     }
 
     @Bean
-    public AdminPermissionGuard adminPermissionGuard(RbacApi rbac, ObjectProvider<Clock> clock) {
-        return new AdminPermissionGuard(rbac, clock.getIfAvailable(Clock::systemUTC));
+    public AdminPermissionGuard adminPermissionGuard(RbacApi rbac, PolicyApi policies,
+                                                     @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+                                                     ObjectProvider<Clock> clock) {
+        return new AdminPermissionGuard(rbac, policies, staffTenant, clock.getIfAvailable(Clock::systemUTC));
     }
 
     @Bean

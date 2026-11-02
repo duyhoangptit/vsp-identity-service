@@ -34,7 +34,9 @@ import vn.hsr.ticket.identity.mfa.api.MfaApi;
 import vn.hsr.ticket.identity.mfa.api.OtpIssued;
 import vn.hsr.ticket.identity.mfa.api.OtpPurpose;
 import vn.hsr.ticket.identity.mfa.api.OtpRecipient;
+import vn.hsr.ticket.identity.policy.api.PolicyApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.api.TenantPolicy;
 import vn.hsr.ticket.identity.policy.api.TenantView;
 import vn.hsr.ticket.identity.session.api.SessionApi;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
@@ -63,6 +65,7 @@ public class AuthService implements AuthApi {
     private final SessionApi sessions;
     private final TokenApi tokens;
     private final TenantApi tenants;
+    private final PolicyApi policies;
     private final RateLimiterPort rateLimiter;
     private final RegistrationTicketPort tickets;
     private final MfaChallengeStorePort mfaChallenges;
@@ -74,7 +77,7 @@ public class AuthService implements AuthApi {
     private final LoginSessions loginSessions;
 
     public AuthService(AccountApi accounts, MfaApi mfa, CredentialApi credentials, SessionApi sessions, TokenApi tokens, TenantApi tenants,
-                       RateLimiterPort rateLimiter, RegistrationTicketPort tickets, MfaChallengeStorePort mfaChallenges,
+                       PolicyApi policies, RateLimiterPort rateLimiter, RegistrationTicketPort tickets, MfaChallengeStorePort mfaChallenges,
                        DeviceTrustPort devices, OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock) {
         this.accounts = accounts;
         this.mfa = mfa;
@@ -82,6 +85,7 @@ public class AuthService implements AuthApi {
         this.sessions = sessions;
         this.tokens = tokens;
         this.tenants = tenants;
+        this.policies = policies;
         this.rateLimiter = rateLimiter;
         this.tickets = tickets;
         this.mfaChallenges = mfaChallenges;
@@ -178,9 +182,10 @@ public class AuthService implements AuthApi {
         if (!account.active()) {
             throw new DomainException(IdentityError.ACCOUNT_LOCKED);
         }
-        // Thiết bị chưa được ghi nhớ (không có hoặc sai device trust token) phải qua yếu tố thứ hai
-        // (policy mfa.triggers: NEW_DEVICE). Không tin deviceRef do client tự khai.
-        if (!devices.isTrusted(account.id(), command.deviceTrustToken())) {
+        // Thiết bị chưa được ghi nhớ (không có hoặc sai device trust token) phải qua yếu tố thứ hai khi policy bật
+        // mfa.triggers NEW_DEVICE. Không tin deviceRef do client tự khai.
+        if (policies.forTenant(tenant.id()).mfa().triggeredBy(TenantPolicy.TRIGGER_NEW_DEVICE)
+                && !devices.isTrusted(account.id(), command.deviceTrustToken())) {
             return new AuthResult(account.id(), false, null, beginMfa(account, tenant, command, key, phone));
         }
         return unitOfWork.execute(() -> startSession(account, tenant, command.channel(), command.deviceRef(),

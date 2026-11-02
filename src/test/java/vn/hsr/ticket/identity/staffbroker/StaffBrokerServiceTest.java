@@ -20,7 +20,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
-import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
@@ -124,9 +123,8 @@ class StaffBrokerServiceTest {
         StaffProfileRepository profileRepo = new Fakes.MemoryStaffProfiles(profiles);
         GroupRoleMappingRepository mappings = (tenantId, groups) -> groups.contains("ops-view")
                 ? Set.of("OPS_VIEWER") : Set.of();
-        var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), w.clock, Duration.ofSeconds(60));
         broker = new StaffBrokerService(TENANT, "https://id.test/callback", federation, w.accounts, rbac, w.sessions,
-                w.tokens, tenants, oidc, store, profileRepo, mappings, new Fakes.HmacCipher(), w.outbox, w.uow,
+                w.tokens, w.tenants, w.policies, oidc, store, profileRepo, mappings, new Fakes.HmacCipher(), w.outbox, w.uow,
                 w.clock);
         directory = new StaffDirectoryService(TENANT, profileRepo, w.accounts, rbac, federation, new Fakes.HmacCipher(),
                 w.outbox, w.uow, w.clock);
@@ -299,6 +297,33 @@ class StaffBrokerServiceTest {
         assertThat(profiles).singleElement().satisfies(p -> assertThat(p.userId()).isEqualTo(provisioned));
         verify(rbac).activatePendingMfa(provisioned);
         assertThat(w.sessions.listActive(provisioned)).hasSize(1);
+    }
+
+    @Test
+    void policy_tat_jit_thi_chi_nhan_vien_tao_truoc_moi_dang_nhap_duoc() {
+        w.policyRepository.yaml.put(1, "sso:\n  jitProvision: false\n");
+        identity = new StaffIdentity(ISSUER, "sub-2", "B", "NV002", null, List.of(), List.of("mfa"));
+
+        assertThatThrownBy(() -> broker.completeLogin("c", begin()))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));
+        assertThat(links).isEmpty();
+
+        UUID provisioned = provision("NV002", "B");
+        broker.completeLogin("c", begin());
+        assertThat(links.get(ISSUER + "|sub-2")).isEqualTo(provisioned);
+    }
+
+    @Test
+    void policy_quyet_dinh_amr_bat_buoc_va_thoi_han_phien() {
+        w.policyRepository.yaml.put(1, "sso:\n  requireAmr: [mfa, hwk]\nsession:\n  absoluteTtl: 4h\n");
+
+        assertThatThrownBy(() -> broker.completeLogin("c", begin()))
+                .satisfies(e -> assertThat(code(e)).isEqualTo(IdentityError.FORBIDDEN));
+
+        identity = new StaffIdentity(ISSUER, "sub-1", "A", "NV001", null, List.of(), List.of("mfa", "hwk"));
+        broker.completeLogin("c", begin());
+        var session = w.sessions.listActive(links.get(ISSUER + "|sub-1")).get(0);
+        assertThat(Duration.between(session.createdAt(), session.expiresAt())).isEqualTo(Duration.ofHours(4));
     }
 
     @Test

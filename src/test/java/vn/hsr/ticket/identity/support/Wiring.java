@@ -14,6 +14,7 @@ import vn.hsr.ticket.identity.device.infrastructure.crypto.JcaDeviceKeyVerifier;
 import vn.hsr.ticket.identity.mfa.application.OtpService;
 import vn.hsr.ticket.identity.mfa.domain.OtpChannels;
 import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
+import vn.hsr.ticket.identity.policy.application.PolicyQueryService;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.session.application.SessionService;
 import vn.hsr.ticket.identity.session.domain.SessionPolicy;
@@ -47,6 +48,9 @@ public final class Wiring {
     public final Fakes.StaticStaffClaims staffClaims = new Fakes.StaticStaffClaims();
     public final Fakes.MemoryDeviceRepository deviceRepository = new Fakes.MemoryDeviceRepository();
     public final Fakes.MemoryDeviceChallenges deviceChallenges = new Fakes.MemoryDeviceChallenges(clock);
+    public final Fakes.MemoryTenantPolicyRepository policyRepository = new Fakes.MemoryTenantPolicyRepository();
+    public final TenantQueryService tenants;
+    public final PolicyQueryService policies;
     public final CredentialService credentials;
     public final AccountService accounts;
     public final AccountErasureService erasure;
@@ -67,7 +71,8 @@ public final class Wiring {
         uow.register(accountRepository, sessionRepository, credentialRepository, outbox, federation, deviceRepository);
         var cipher = new Fakes.HmacCipher();
         var limiter = new Fakes.CountingRateLimiter();
-        var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));
+        tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), clock, Duration.ofSeconds(60));
+        policies = new PolicyQueryService(policyRepository, tenants, clock, Duration.ofSeconds(60));
         sessions = new SessionService(sessionRepository, denylist, outbox, uow, clock, TokenService.ACCESS_TTL,
                 tenantId -> tenantId == 2 ? new SessionPolicy(3, Duration.ofMinutes(30)) : new SessionPolicy(5, null));
         accounts = new AccountService(accountRepository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock,
@@ -78,7 +83,7 @@ public final class Wiring {
                 uow, clock);
         credentials = new CredentialService(credentialRepository, hasher, throttle, uow, clock, 2);
         identifierChange = new IdentifierChangeService(accounts, otp, limiter, clock);
-        auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
+        auth = new AuthService(accounts, otp, credentials, sessions, tokens, tenants, policies, limiter, tickets, mfaChallenges, devices, outbox, uow, clock);
         deviceService = new DeviceService(deviceRepository, deviceChallenges, new JcaDeviceKeyVerifier(), sessions,
                 outbox, uow, clock);
         erasure = new AccountErasureService(accountRepository, credentials, federation, sessions, deviceService, outbox,

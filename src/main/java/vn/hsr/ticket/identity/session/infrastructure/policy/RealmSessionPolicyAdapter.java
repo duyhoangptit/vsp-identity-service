@@ -1,28 +1,25 @@
 package vn.hsr.ticket.identity.session.infrastructure.policy;
 
-import java.time.Duration;
-import vn.hsr.ticket.identity.policy.api.TenantApi;
+import vn.hsr.ticket.identity.policy.api.PolicyApi;
+import vn.hsr.ticket.identity.policy.api.TenantPolicy;
 import vn.hsr.ticket.identity.session.domain.SessionPolicy;
 import vn.hsr.ticket.identity.session.domain.SessionPolicyPort;
 
 /**
- * Chính sách phiên theo loại realm, đúng giá trị mục 6: nhân viên tối đa 3 phiên, idle 30 phút; khách tối đa 5 phiên,
- * không giới hạn idle (refresh token 30 ngày trượt).
- * TODO(policy-engine): đọc {@code session.maxActivePerUser}, {@code session.idleTtl} từ tenant_policy YAML.
+ * Chính sách phiên lấy từ policy của tenant ({@code session.maxActivePerUser}, {@code session.idleTtl}, mục 6). Mặc
+ * định: nhân viên tối đa 3 phiên, idle 30 phút; khách tối đa 5 phiên, không giới hạn idle.
  */
 public class RealmSessionPolicyAdapter implements SessionPolicyPort {
 
-    static final SessionPolicy STAFF = new SessionPolicy(3, Duration.ofMinutes(30));
-    static final SessionPolicy DEFAULT = new SessionPolicy(5, null);
+    private final PolicyApi policies;
 
-    private final TenantApi tenants;
-
-    public RealmSessionPolicyAdapter(TenantApi tenants) {
-        this.tenants = tenants;
+    public RealmSessionPolicyAdapter(PolicyApi policies) {
+        this.policies = policies;
     }
 
     @Override
     public SessionPolicy forTenant(int tenantId) {
-        return "STAFF".equals(tenants.requireById(tenantId).realmType()) ? STAFF : DEFAULT;
+        TenantPolicy.Session session = policies.forTenant(tenantId).session();
+        return new SessionPolicy(session.maxActivePerUser(), session.idleTtl());
     }
 }

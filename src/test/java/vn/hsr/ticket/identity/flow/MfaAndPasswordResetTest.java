@@ -58,6 +58,18 @@ class MfaAndPasswordResetTest {
     }
 
     @Test
+    void policy_khong_bat_trigger_new_device_thi_thiet_bi_la_khong_phai_otp() {
+        register();
+        w.policyRepository.yaml.put(1, "mfa:\n  triggers: [SENSITIVE_ACTION]\n");
+        w.clock.advance(Duration.ofSeconds(61));
+
+        var result = w.auth.loginWithPassword(login(null));
+
+        assertThat(result.mfaRequired()).isFalse();
+        assertThat(result.tokens()).isNotNull();
+    }
+
+    @Test
     void thiet_bi_la_phai_qua_otp_roi_nhan_acr_2() {
         UUID userId = register();
         int sessionsBefore = w.sessions.listActive(userId).size();
