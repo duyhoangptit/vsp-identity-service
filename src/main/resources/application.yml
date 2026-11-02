@@ -69,7 +69,22 @@ identity:
     encryption-key-base64: ${IDENTITY_PII_ENC_KEY:}
     blind-index-key-base64: ${IDENTITY_PII_INDEX_KEY:}
   jwt:
-    key-id: ${IDENTITY_JWT_KID:local-1}
+    key-id: ${IDENTITY_JWT_KID:local-1}   # chỉ dùng khi signing.provider=local
+  signing:
+    # local: khoá sinh lúc khởi động (chỉ máy dev, mỗi pod một khoá). vault: bảng signing_key + Vault Transit, có xoay
+    # khoá (bắt buộc ở môi trường thật).
+    provider: ${IDENTITY_SIGNING_PROVIDER:local}
+    refresh-seconds: 30      # chu kỳ mỗi pod đọc lại signing_key; các mốc xoay khoá đã cộng thêm khoảng này
+    rotate-every-days: 90    # khoá ACTIVE quá tuổi thì job tự xoay
+    check-ms: 60000          # chu kỳ job identity_signing_key_rotate
+  vault:
+    uri: ${IDENTITY_VAULT_URI:http://localhost:8200}
+    auth: ${IDENTITY_VAULT_AUTH:token}          # token (dev) | kubernetes
+    token: ${IDENTITY_VAULT_TOKEN:}
+    kubernetes:
+      role: ${IDENTITY_VAULT_K8S_ROLE:identity-service}
+    transit-mount: identity-transit             # mount riêng của identity (policy ở deploy/local/vault-init.sh)
+    key-prefix: identity-jwt-                   # tên khoá Transit: <key-prefix><tenant>
   passenger:
     # TODO(consent-catalog): tạm tắt đối chiếu consent với danh mục passenger (chỉ kiểm định dạng) cho tới khi
     # passenger cài GET /internal/v1/consent-purposes. Bật lại (true) trước khi lên môi trường thật.

@@ -1,4 +1,5 @@
-# Hạ tầng phụ trợ cho chạy local: PostgreSQL 16, Redis 7, Kafka (KRaft).
+# Hạ tầng phụ trợ cho chạy local: PostgreSQL 16, Redis 7, Kafka (KRaft), Vault (dev mode, chỉ khi bật
+# identity.signing.provider=vault; khởi tạo bằng deploy/local/vault-init.sh).
 services:
   postgres:
     image: postgres:16
@@ -23,5 +24,13 @@ services:
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+  vault:
+    image: hashicorp/vault:1.17
+    ports: ["8200:8200"]
+    cap_add: [IPC_LOCK]
+    environment:
+      # Dev mode: dữ liệu trong bộ nhớ, mất khi khởi động lại container. Chỉ cho máy dev.
+      VAULT_DEV_ROOT_TOKEN_ID: dev-root
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
 volumes:
   pgdata:

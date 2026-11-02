@@ -20,7 +20,9 @@ import vn.hsr.ticket.identity.auth.application.SocialLoginService;
 import vn.hsr.ticket.identity.auth.api.SocialLoginApi;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -133,10 +135,23 @@ import vn.hsr.ticket.identity.shared.infrastructure.outbox.OutboxRelay;
 import vn.hsr.ticket.identity.shared.infrastructure.security.AesGcmPiiCipher;
 import vn.hsr.ticket.identity.shared.infrastructure.security.RedisRateLimiter;
 import vn.hsr.ticket.identity.shared.infrastructure.tx.SpringUnitOfWork;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import vn.hsr.ticket.identity.shared.port.OutboxPort;
 import vn.hsr.ticket.identity.shared.port.PiiCipherPort;
 import vn.hsr.ticket.identity.shared.port.RateLimiterPort;
 import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
+import vn.hsr.ticket.identity.token.api.SigningKeyAdminApi;
+import vn.hsr.ticket.identity.token.application.SigningKeyService;
+import vn.hsr.ticket.identity.token.domain.KeyRotationTimings;
+import vn.hsr.ticket.identity.token.domain.KeyVaultPort;
+import vn.hsr.ticket.identity.token.domain.SigningKeyRepository;
+import vn.hsr.ticket.identity.token.infrastructure.jwt.DatabaseSigningKeyProvider;
+import vn.hsr.ticket.identity.token.infrastructure.persistence.JdbcSigningKeyRepository;
+import vn.hsr.ticket.identity.token.infrastructure.scheduling.SigningKeyRotationJob;
+import vn.hsr.ticket.identity.token.infrastructure.vault.VaultTokenSource;
+import vn.hsr.ticket.identity.token.infrastructure.vault.VaultTransitClient;
+import vn.hsr.ticket.identity.token.infrastructure.vault.VaultTransitJwsSigner;
 import vn.hsr.ticket.identity.token.api.TokenApi;
 import vn.hsr.ticket.identity.token.application.TokenService;
 import vn.hsr.ticket.identity.token.domain.AccessTokenIssuerPort;
@@ -352,11 +367,87 @@ public class IdentityBeans {
     }
 
     // ---- token
+    /**
+     * Vault Transit giữ khoá ký ({@code identity.signing.provider=vault}). {@code identity.vault.auth}: {@code token}
+     * (dev, biến {@code IDENTITY_VAULT_TOKEN}) hoặc {@code kubernetes} (service account token của pod).
+     */
     @Bean
-    SigningKeyProvider signingKeyProvider(IdentityProperties props) {
-        // TODO(vault): đọc khoá từ Vault. Hiện chỉ có khoá sinh lúc khởi động, không dùng cho môi trường thật.
+    @ConditionalOnProperty(name = "identity.signing.provider", havingValue = "vault")
+    VaultTransitClient vaultTransitClient(@Value("${identity.vault.uri}") String uri,
+                                          @Value("${identity.vault.auth:token}") String auth,
+                                          @Value("${identity.vault.token:}") String token,
+                                          @Value("${identity.vault.kubernetes.role:identity-service}") String role,
+                                          @Value("${identity.vault.kubernetes.mount:kubernetes}") String authMount,
+                                          @Value("${identity.vault.kubernetes.token-path:"
+                                                  + "/var/run/secrets/kubernetes.io/serviceaccount/token}")
+                                          String serviceAccountToken,
+                                          @Value("${identity.vault.transit-mount:identity-transit}") String mount,
+                                          @Value("${identity.vault.key-prefix:identity-jwt-}") String keyPrefix,
+                                          Clock clock) {
+        var factory = new SimpleClientHttpRequestFactory();
+        // Ký nằm trên đường cấp token (login, refresh): Vault treo thì trả 503 nhanh.
+        factory.setConnectTimeout(Duration.ofSeconds(1));
+        factory.setReadTimeout(Duration.ofSeconds(2));
+        RestClient http = RestClient.builder().baseUrl(uri).requestFactory(factory).build();
+        VaultTokenSource tokens = switch (auth) {
+            case "token" -> VaultTokenSource.fixed(token);
+            case "kubernetes" -> VaultTokenSource.kubernetes(http, authMount, role,
+                    java.nio.file.Path.of(serviceAccountToken), clock);
+            default -> throw new IllegalStateException("identity.vault.auth phải là token hoặc kubernetes");
+        };
+        return new VaultTransitClient(http, tokens, mount, keyPrefix);
+    }
+
+    @Bean
+    SigningKeyRepository signingKeyRepository(JdbcClient jdbc) {
+        return new JdbcSigningKeyRepository(jdbc);
+    }
+
+    @Bean
+    KeyRotationTimings keyRotationTimings(@Value("${identity.signing.refresh-seconds:30}") long refreshSeconds,
+                                          @Value("${identity.signing.rotate-every-days:90}") long rotateEveryDays) {
+        return KeyRotationTimings.of(Duration.ofSeconds(refreshSeconds), Duration.ofDays(rotateEveryDays));
+    }
+
+    /**
+     * {@code identity.signing.provider}: {@code local} (mặc định, khoá sinh lúc khởi động, chỉ cho máy dev) hoặc
+     * {@code vault} (bảng {@code signing_key}, ký bằng Vault Transit, có xoay khoá).
+     */
+    @Bean
+    SigningKeyProvider signingKeyProvider(IdentityProperties props,
+                                          @Value("${identity.signing.provider:local}") String provider,
+                                          @Value("${identity.signing.refresh-seconds:30}") long refreshSeconds,
+                                          ObjectProvider<VaultTransitClient> vault, SigningKeyRepository repository,
+                                          TenantApi tenants, Clock clock) {
+        if ("vault".equals(provider)) {
+            VaultTransitClient client = vault.getObject();
+            return new DatabaseSigningKeyProvider(repository, tenants, ref -> new VaultTransitJwsSigner(client, ref),
+                    clock, Duration.ofSeconds(refreshSeconds));
+        }
+        if (!"local".equals(provider)) {
+            throw new IllegalStateException("identity.signing.provider phải là local hoặc vault");
+        }
         return new LocalSigningKeyProvider(props.jwt() != null && props.jwt().keyId() != null
                 ? props.jwt().keyId() : "local-1");
+    }
+
+    @Bean
+    SigningKeyAdminApi signingKeyAdminApi(SigningKeyRepository repository, ObjectProvider<VaultTransitClient> vault,
+                                          TenantApi tenants, OutboxPort outbox, UnitOfWorkPort uow, Clock clock,
+                                          KeyRotationTimings timings) {
+        VaultTransitClient client = vault.getIfAvailable();
+        KeyVaultPort keyVault = client != null ? client : tenantCode -> {
+            throw new DomainException(IdentityError.DEPENDENCY_UNAVAILABLE,
+                    "Xoay khoá cần identity.signing.provider=vault");
+        };
+        return new SigningKeyService(repository, keyVault, tenants, outbox, uow, clock, timings);
+    }
+
+    // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
+    @Bean
+    @ConditionalOnProperty(name = "identity.signing.provider", havingValue = "vault")
+    SigningKeyRotationJob signingKeyRotationJob(SigningKeyAdminApi keys) {
+        return new SigningKeyRotationJob(keys);
     }
 
     @Bean

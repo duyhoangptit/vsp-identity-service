@@ -32,6 +32,11 @@ class TenantQueryServiceTest {
             lookups++;
             return Optional.of(new Tenant(1, "CUSTOMER", RealmType.CUSTOMER, issuer, active));
         }
+
+        @Override
+        public java.util.List<Tenant> findAllActive() {
+            return java.util.List.of();
+        }
     };
     private final TenantQueryService service = new TenantQueryService(repository, clock, Duration.ofSeconds(60));
 

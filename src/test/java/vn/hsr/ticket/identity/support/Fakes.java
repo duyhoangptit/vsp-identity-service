@@ -458,6 +458,11 @@ public final class Fakes {
         public Optional<Tenant> findById(int id) {
             return java.util.stream.Stream.of(customer, staff).filter(t -> t.id() == id).findFirst();
         }
+
+        @Override
+        public List<Tenant> findAllActive() {
+            return List.of(customer, staff);
+        }
     }
 
     public static final class MemorySessionRepository implements SessionRepository, Rollbackable {

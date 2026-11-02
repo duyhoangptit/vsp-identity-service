@@ -7,4 +7,7 @@ public interface TenantApi {
     TenantView requireByCode(String code);
 
     TenantView requireById(int id);
+
+    /** Mọi tenant đang hoạt động (đọc thẳng DB, không cache), cho job chạy theo realm. */
+    java.util.List<TenantView> listActive();
 }

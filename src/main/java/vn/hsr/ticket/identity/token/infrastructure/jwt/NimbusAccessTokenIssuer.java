@@ -3,7 +3,6 @@ package vn.hsr.ticket.identity.token.infrastructure.jwt;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
-import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.util.Date;
@@ -25,7 +24,7 @@ public class NimbusAccessTokenIssuer implements AccessTokenIssuerPort {
     @Override
     public String issue(String tenantCode, AccessClaims c) {
         try {
-            var key = keys.activeKey(tenantCode);
+            var key = keys.signingKey(tenantCode);
             JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder()
                     .issuer(c.issuer())
                     .subject(c.subject().toString())
@@ -48,9 +47,9 @@ public class NimbusAccessTokenIssuer implements AccessTokenIssuerPort {
             }
             JWTClaimsSet claims = builder.build();
             SignedJWT jwt = new SignedJWT(
-                    new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.getKeyID()).type(
+                    new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.kid()).type(
                             com.nimbusds.jose.JOSEObjectType.JWT).build(), claims);
-            jwt.sign(new ECDSASigner(key));
+            jwt.sign(key.signer());
             return jwt.serialize();
         } catch (JOSEException e) {
             throw new IllegalStateException("Không ký được access token", e);

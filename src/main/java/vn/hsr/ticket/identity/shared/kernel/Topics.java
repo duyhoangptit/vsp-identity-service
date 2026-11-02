@@ -31,6 +31,8 @@ public final class Topics {
     public static final String DEVICE_BOUND = "identity.device.bound.v1";
     public static final String DEVICE_REVOKED = "identity.device.revoked.v1";
     public static final String POLICY_CHANGED = "identity.policy.changed.v1";
+    public static final String SIGNING_KEY_CREATED = "identity.signing_key.created.v1";
+    public static final String SIGNING_KEY_ACTIVATED = "identity.signing_key.activated.v1";
     /**
      * Lệnh gửi OTP sang notification cho mọi kênh (SMS, email, Zalo, ...); kênh nằm trong payload, notification định
      * tuyến. Topic thật: {@code <env>.notification.otp.requested.v1}.

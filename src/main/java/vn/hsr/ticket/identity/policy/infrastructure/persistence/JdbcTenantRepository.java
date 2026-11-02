@@ -27,6 +27,11 @@ public class JdbcTenantRepository implements TenantRepository {
         return jdbc.sql(SELECT + "WHERE id = :id").param("id", id).query((rs, n) -> map(rs)).optional();
     }
 
+    @Override
+    public java.util.List<Tenant> findAllActive() {
+        return jdbc.sql(SELECT + "WHERE status = 'ACTIVE' ORDER BY id").query((rs, n) -> map(rs)).list();
+    }
+
     private static Tenant map(java.sql.ResultSet rs) throws java.sql.SQLException {
         return new Tenant(rs.getInt("id"), rs.getString("tenant_code"), RealmType.valueOf(rs.getString("realm_type")),
                 rs.getString("issuer"), "ACTIVE".equals(rs.getString("status")));

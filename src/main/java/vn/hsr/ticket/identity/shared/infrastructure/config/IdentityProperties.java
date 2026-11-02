@@ -35,7 +35,7 @@ public record IdentityProperties(String env, Social social, Partner partner, Pii
     public record Pii(String encryptionKeyBase64, int keyVersion, String blindIndexKeyBase64) {
     }
 
-    /** Khoá ký JWT. Local dùng khoá EC sinh khi khởi động nếu để trống; môi trường thật nạp từ Vault (TODO). */
+    /** Khoá ký JWT khi {@code identity.signing.provider=local} (chỉ máy dev); môi trường thật dùng Vault Transit. */
     public record Jwt(String keyId, String privateKeyPemPath, String publicKeyPemPath) {
     }
 

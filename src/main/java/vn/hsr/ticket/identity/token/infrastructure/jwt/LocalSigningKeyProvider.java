@@ -1,6 +1,7 @@
 package vn.hsr.ticket.identity.token.infrastructure.jwt;
 
 import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -9,8 +10,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Khoá EC P-256 sinh lúc khởi động, chỉ cho local và test: khởi động lại là mọi token cũ mất hiệu lực.
- * TODO(vault): thay bằng provider đọc khoá từ Vault, có xoay khoá.
+ * Khoá EC P-256 sinh lúc khởi động, chỉ cho local và test ({@code identity.signing.provider=local}): khởi động lại là
+ * mọi token cũ mất hiệu lực, và mỗi pod một khoá riêng nên không dùng được khi chạy nhiều pod.
  */
 public class LocalSigningKeyProvider implements SigningKeyProvider {
 
@@ -24,6 +25,16 @@ public class LocalSigningKeyProvider implements SigningKeyProvider {
     }
 
     @Override
+    public ActiveKey signingKey(String tenantCode) {
+        ECKey key = activeKey(tenantCode);
+        try {
+            return new ActiveKey(key.getKeyID(), new ECDSASigner(key));
+        } catch (JOSEException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Khoá có phần riêng, để test tự ký token. */
     public ECKey activeKey(String tenantCode) {
         return keys.computeIfAbsent(tenantCode, code -> {
             try {

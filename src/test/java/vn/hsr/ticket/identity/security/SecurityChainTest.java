@@ -62,7 +62,6 @@ import vn.hsr.ticket.identity.session.infrastructure.web.MySessionsController;
 import vn.hsr.ticket.identity.shared.infrastructure.web.ProblemExceptionHandler;
 import vn.hsr.ticket.identity.support.Fakes;
 import vn.hsr.ticket.identity.token.infrastructure.jwt.LocalSigningKeyProvider;
-import vn.hsr.ticket.identity.token.infrastructure.jwt.SigningKeyProvider;
 import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
 
 @WebMvcTest(controllers = {AuthController.class, MySessionsController.class, JwksController.class,
@@ -79,7 +78,8 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
         vn.hsr.ticket.identity.auth.infrastructure.web.PartnerOidcController.class,
         vn.hsr.ticket.identity.auth.infrastructure.web.DeviceKeyController.class,
         vn.hsr.ticket.identity.device.infrastructure.web.MyDevicesController.class,
-        vn.hsr.ticket.identity.policy.infrastructure.web.AdminPolicyController.class})
+        vn.hsr.ticket.identity.policy.infrastructure.web.AdminPolicyController.class,
+        vn.hsr.ticket.identity.token.infrastructure.web.AdminSigningKeyController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
@@ -93,7 +93,7 @@ class SecurityChainTest {
     @TestConfiguration
     static class Beans {
         @Bean
-        SigningKeyProvider signingKeyProvider() {
+        LocalSigningKeyProvider signingKeyProvider() {
             return new LocalSigningKeyProvider("t");
         }
 
@@ -113,6 +113,11 @@ class SecurityChainTest {
                 public Optional<Tenant> findById(int id) {
                     return all.stream().filter(t -> t.id() == id).findFirst();
                 }
+
+                @Override
+                public List<Tenant> findAllActive() {
+                    return all;
+                }
             };
             return new TenantQueryService(repository, Clock.systemUTC(), Duration.ofSeconds(60));
         }
@@ -127,7 +132,7 @@ class SecurityChainTest {
     @Autowired
     MockMvc mvc;
     @Autowired
-    SigningKeyProvider keys;
+    LocalSigningKeyProvider keys;
     @MockitoBean
     AuthApi auth;
     @MockitoBean
@@ -154,6 +159,8 @@ class SecurityChainTest {
     vn.hsr.ticket.identity.device.api.DeviceApi devices;
     @MockitoBean
     vn.hsr.ticket.identity.policy.api.PolicyAdminApi policyAdmin;
+    @MockitoBean
+    vn.hsr.ticket.identity.token.api.SigningKeyAdminApi signingKeys;
 
     private final UUID uid = UUID.randomUUID();
     private final UUID sid = UUID.randomUUID();
@@ -544,6 +551,31 @@ class SecurityChainTest {
                 .header("Authorization", bearer(tokenWithoutAuthTime())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3))
                 .andExpect(jsonPath("$.yaml").value("version: 3"));
+    }
+
+    @Test
+    void khoa_ky_thieu_quyen_bi_403_khong_xoay() throws Exception {
+        grant("identity.policy.manage");
+        mvc.perform(post("/api/v1/admin/signing-keys/rotate").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"tenant\":\"ticket-staff\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+        mvc.perform(get("/api/v1/admin/signing-keys/ticket-staff").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden());
+        verify(signingKeys, never()).rotate(any(), any());
+    }
+
+    @Test
+    void khoa_ky_xoay_truyen_nguoi_goi_va_can_xac_thuc_gan_day() throws Exception {
+        grant("identity.key.rotate");
+        mvc.perform(post("/api/v1/admin/signing-keys/rotate").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"tenant\":\"ticket-staff\"}"))
+                .andExpect(status().isCreated());
+        verify(signingKeys).rotate("ticket-staff", uid);
+
+        mvc.perform(post("/api/v1/admin/signing-keys/rotate").header("Authorization", bearer(tokenWithoutAuthTime()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"tenant\":\"ticket-customer\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
+        verify(signingKeys, never()).rotate("ticket-customer", uid);
     }
 
     // ---- đăng nhập mật khẩu

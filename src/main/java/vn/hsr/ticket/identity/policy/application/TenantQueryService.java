@@ -51,6 +51,15 @@ public class TenantQueryService implements TenantApi {
         return remember(repository.findById(id).filter(Tenant::active), () -> byId.remove(id));
     }
 
+    @Override
+    public java.util.List<TenantView> listActive() {
+        return repository.findAllActive().stream().map(TenantQueryService::view).toList();
+    }
+
+    private static TenantView view(Tenant tenant) {
+        return new TenantView(tenant.id(), tenant.code(), tenant.realmType().name(), tenant.issuer());
+    }
+
     private boolean fresh(Entry entry) {
         return entry != null && clock.instant().isBefore(entry.loadedAt().plus(ttl));
     }
@@ -60,7 +69,7 @@ public class TenantQueryService implements TenantApi {
             evict.run();
             return new DomainException(IdentityError.NOT_FOUND, "Không tìm thấy tenant");
         });
-        TenantView view = new TenantView(tenant.id(), tenant.code(), tenant.realmType().name(), tenant.issuer());
+        TenantView view = view(tenant);
         Entry entry = new Entry(view, clock.instant());
         byCode.put(view.code(), entry);
         byId.put(view.id(), entry);
