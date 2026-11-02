@@ -54,6 +54,8 @@ import vn.hsr.ticket.identity.account.domain.ConsentPurpose;
 import vn.hsr.ticket.identity.auth.domain.RegistrationTicketPort;
 import vn.hsr.ticket.identity.session.domain.SessionDenylistPort;
 import vn.hsr.ticket.identity.session.domain.SessionRepository;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import vn.hsr.ticket.identity.shared.port.OutboxPort;
 import vn.hsr.ticket.identity.shared.port.PiiCipherPort;
 import vn.hsr.ticket.identity.shared.port.RateLimiterPort;
@@ -338,10 +340,14 @@ public final class Fakes {
         private final Map<Integer, List<StoredPolicy>> byTenant = new HashMap<>();
         private final YamlPolicyParser parser = new YamlPolicyParser();
 
-        /** Công bố {@code yaml} thành version ACTIVE mới (như admin chạy SQL), không kiểm hợp lệ. */
+        /** Đặt {@code yaml} thành version ACTIVE mới (như admin chạy SQL), không kiểm hợp lệ, không qua duyệt. */
         public void put(int tenantId, String yaml) {
-            activate(tenantId, new StoredPolicy(maxVersion(tenantId) + 1, StoredPolicy.ACTIVE, yaml, null,
-                    java.time.Instant.EPOCH, java.time.Instant.EPOCH));
+            int version = maxVersion(tenantId) + 1;
+            List<StoredPolicy> list = byTenant.computeIfAbsent(tenantId, k -> new ArrayList<>());
+            list.replaceAll(p -> StoredPolicy.ACTIVE.equals(p.status())
+                    ? withStatus(p, StoredPolicy.ARCHIVED, p.decidedBy(), p.decidedAt()) : p);
+            list.add(new StoredPolicy(version, StoredPolicy.ACTIVE, yaml, null, null, java.time.Instant.EPOCH, null,
+                    null));
         }
 
         @Override
@@ -351,7 +357,7 @@ public final class Fakes {
 
         @Override
         public Optional<StoredPolicy> findActiveDocument(int tenantId) {
-            return versions(tenantId).stream().filter(p -> StoredPolicy.ACTIVE.equals(p.status())).findFirst();
+            return withStatus(tenantId, StoredPolicy.ACTIVE);
         }
 
         @Override
@@ -365,11 +371,21 @@ public final class Fakes {
         }
 
         @Override
+        public Optional<StoredPolicy> lockVersion(int tenantId, int version) {
+            return findVersion(tenantId, version);
+        }
+
+        @Override
+        public Optional<StoredPolicy> findDraft(int tenantId) {
+            return withStatus(tenantId, StoredPolicy.DRAFT);
+        }
+
+        @Override
         public List<StoredPolicy> history(int tenantId) {
             return versions(tenantId).stream()
                     .sorted(java.util.Comparator.comparingInt(StoredPolicy::version).reversed())
-                    .map(p -> new StoredPolicy(p.version(), p.status(), null, p.createdBy(), p.createdAt(),
-                            p.effectiveFrom()))
+                    .map(p -> new StoredPolicy(p.version(), p.status(), null, p.baseVersion(), p.createdBy(),
+                            p.createdAt(), p.decidedBy(), p.decidedAt()))
                     .toList();
         }
 
@@ -379,11 +395,23 @@ public final class Fakes {
         }
 
         @Override
-        public void activate(int tenantId, StoredPolicy policy) {
-            List<StoredPolicy> list = byTenant.computeIfAbsent(tenantId, k -> new ArrayList<>());
-            list.replaceAll(p -> StoredPolicy.ACTIVE.equals(p.status()) ? new StoredPolicy(p.version(),
-                    StoredPolicy.ARCHIVED, p.yaml(), p.createdBy(), p.createdAt(), p.effectiveFrom()) : p);
-            list.add(policy);
+        public void insertDraft(int tenantId, StoredPolicy draft) {
+            if (findVersion(tenantId, draft.version()).isPresent() || findDraft(tenantId).isPresent()) {
+                throw new DomainException(IdentityError.VERSION_CONFLICT);
+            }
+            byTenant.computeIfAbsent(tenantId, k -> new ArrayList<>()).add(draft);
+        }
+
+        @Override
+        public void activateDraft(int tenantId, int version, UUID approvedBy, java.time.Instant at) {
+            versions(tenantId).replaceAll(p -> StoredPolicy.ACTIVE.equals(p.status())
+                    ? withStatus(p, StoredPolicy.ARCHIVED, p.decidedBy(), p.decidedAt()) : p);
+            decide(tenantId, version, StoredPolicy.ACTIVE, approvedBy, at);
+        }
+
+        @Override
+        public void rejectDraft(int tenantId, int version, UUID rejectedBy, java.time.Instant at) {
+            decide(tenantId, version, StoredPolicy.REJECTED, rejectedBy, at);
         }
 
         @Override
@@ -396,8 +424,24 @@ public final class Fakes {
             };
         }
 
+        private void decide(int tenantId, int version, String status, UUID by, java.time.Instant at) {
+            if (findVersion(tenantId, version).filter(p -> StoredPolicy.DRAFT.equals(p.status())).isEmpty()) {
+                throw new DomainException(IdentityError.VERSION_CONFLICT);
+            }
+            versions(tenantId).replaceAll(p -> p.version() == version ? withStatus(p, status, by, at) : p);
+        }
+
+        private static StoredPolicy withStatus(StoredPolicy p, String status, UUID by, java.time.Instant at) {
+            return new StoredPolicy(p.version(), status, p.yaml(), p.baseVersion(), p.createdBy(), p.createdAt(), by,
+                    at);
+        }
+
+        private Optional<StoredPolicy> withStatus(int tenantId, String status) {
+            return versions(tenantId).stream().filter(p -> status.equals(p.status())).findFirst();
+        }
+
         private List<StoredPolicy> versions(int tenantId) {
-            return byTenant.getOrDefault(tenantId, List.of());
+            return byTenant.getOrDefault(tenantId, new ArrayList<>());
         }
     }
 

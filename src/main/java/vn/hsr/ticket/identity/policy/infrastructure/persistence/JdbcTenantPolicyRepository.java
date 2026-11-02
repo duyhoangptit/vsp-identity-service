@@ -3,6 +3,7 @@ package vn.hsr.ticket.identity.policy.infrastructure.persistence;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,9 +22,11 @@ import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 public class JdbcTenantPolicyRepository implements TenantPolicyRepository {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcTenantPolicyRepository.class);
-    private static final String COLUMNS = "version, status, created_by_user_id, created_at, effective_from";
-    private static final String ACTIVE = "SELECT " + COLUMNS + ", policy_yaml FROM identity.tenant_policy "
-            + "WHERE tenant_id = :tenantId AND status = 'ACTIVE'";
+    private static final String COLUMNS = "version, status, base_version, created_by_user_id, created_at, "
+            + "decided_by_user_id, decided_at";
+    private static final String WITH_YAML = "SELECT " + COLUMNS + ", policy_yaml FROM identity.tenant_policy ";
+    private static final String ACTIVE = WITH_YAML + "WHERE tenant_id = :tenantId AND status = 'ACTIVE'";
+    private static final String VERSION = WITH_YAML + "WHERE tenant_id = :tenantId AND version = :version";
 
     private final JdbcClient jdbc;
     private final PolicyParserPort parser;
@@ -58,9 +61,19 @@ public class JdbcTenantPolicyRepository implements TenantPolicyRepository {
 
     @Override
     public Optional<StoredPolicy> findVersion(int tenantId, int version) {
-        return jdbc.sql("SELECT " + COLUMNS + ", policy_yaml FROM identity.tenant_policy "
-                        + "WHERE tenant_id = :tenantId AND version = :version")
-                .param("tenantId", tenantId).param("version", version)
+        return jdbc.sql(VERSION).param("tenantId", tenantId).param("version", version)
+                .query((rs, n) -> map(rs, true)).optional();
+    }
+
+    @Override
+    public Optional<StoredPolicy> lockVersion(int tenantId, int version) {
+        return jdbc.sql(VERSION + " FOR UPDATE").param("tenantId", tenantId).param("version", version)
+                .query((rs, n) -> map(rs, true)).optional();
+    }
+
+    @Override
+    public Optional<StoredPolicy> findDraft(int tenantId) {
+        return jdbc.sql(WITH_YAML + "WHERE tenant_id = :tenantId AND status = 'DRAFT'").param("tenantId", tenantId)
                 .query((rs, n) -> map(rs, true)).optional();
     }
 
@@ -78,31 +91,55 @@ public class JdbcTenantPolicyRepository implements TenantPolicyRepository {
     }
 
     @Override
-    public void activate(int tenantId, StoredPolicy policy) {
+    public void insertDraft(int tenantId, StoredPolicy draft) {
+        try {
+            jdbc.sql("INSERT INTO identity.tenant_policy (tenant_id, version, policy_yaml, status, base_version, "
+                            + "created_by_user_id, created_at) "
+                            + "VALUES (:tenantId, :version, :yaml, 'DRAFT', :baseVersion, :createdBy, :createdAt)")
+                    .param("tenantId", tenantId)
+                    .param("version", draft.version())
+                    .param("yaml", draft.yaml())
+                    .param("baseVersion", draft.baseVersion())
+                    .param("createdBy", draft.createdBy())
+                    .param("createdAt", Timestamp.from(draft.createdAt()))
+                    .update();
+        } catch (DuplicateKeyException e) {
+            // Lượt đề xuất khác vừa ghi cùng version hoặc vừa tạo bản chờ duyệt.
+            throw new DomainException(IdentityError.VERSION_CONFLICT);
+        }
+    }
+
+    @Override
+    public void activateDraft(int tenantId, int version, UUID approvedBy, Instant at) {
         jdbc.sql("UPDATE identity.tenant_policy SET status = 'ARCHIVED' "
                         + "WHERE tenant_id = :tenantId AND status = 'ACTIVE'")
                 .param("tenantId", tenantId).update();
-        try {
-            jdbc.sql("INSERT INTO identity.tenant_policy (tenant_id, version, policy_yaml, status, effective_from, "
-                            + "created_by_user_id, created_at) "
-                            + "VALUES (:tenantId, :version, :yaml, 'ACTIVE', :effectiveFrom, :createdBy, :createdAt)")
-                    .param("tenantId", tenantId)
-                    .param("version", policy.version())
-                    .param("yaml", policy.yaml())
-                    .param("effectiveFrom", Timestamp.from(policy.effectiveFrom()))
-                    .param("createdBy", policy.createdBy())
-                    .param("createdAt", Timestamp.from(policy.createdAt()))
-                    .update();
-        } catch (DuplicateKeyException e) {
-            // Lượt công bố khác vừa ghi cùng version (tenant chưa có dòng ACTIVE để khoá).
+        decide(tenantId, version, "ACTIVE", approvedBy, at);
+    }
+
+    @Override
+    public void rejectDraft(int tenantId, int version, UUID rejectedBy, Instant at) {
+        decide(tenantId, version, "REJECTED", rejectedBy, at);
+    }
+
+    private void decide(int tenantId, int version, String status, UUID by, Instant at) {
+        String effectiveFrom = "ACTIVE".equals(status) ? ", effective_from = :at" : "";
+        int updated = jdbc.sql("UPDATE identity.tenant_policy SET status = :status, decided_by_user_id = :by, "
+                        + "decided_at = :at" + effectiveFrom + " "
+                        + "WHERE tenant_id = :tenantId AND version = :version AND status = 'DRAFT'")
+                .param("status", status).param("by", by).param("at", Timestamp.from(at))
+                .param("tenantId", tenantId).param("version", version)
+                .update();
+        if (updated != 1) {
             throw new DomainException(IdentityError.VERSION_CONFLICT);
         }
     }
 
     private static StoredPolicy map(ResultSet rs, boolean withYaml) throws SQLException {
-        Timestamp effectiveFrom = rs.getTimestamp("effective_from");
+        Timestamp decidedAt = rs.getTimestamp("decided_at");
         return new StoredPolicy(rs.getInt("version"), rs.getString("status"),
-                withYaml ? rs.getString("policy_yaml") : null, rs.getObject("created_by_user_id", UUID.class),
-                rs.getTimestamp("created_at").toInstant(), effectiveFrom == null ? null : effectiveFrom.toInstant());
+                withYaml ? rs.getString("policy_yaml") : null, rs.getObject("base_version", Integer.class),
+                rs.getObject("created_by_user_id", UUID.class), rs.getTimestamp("created_at").toInstant(),
+                rs.getObject("decided_by_user_id", UUID.class), decidedAt == null ? null : decidedAt.toInstant());
     }
 }

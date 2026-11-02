@@ -79,36 +79,57 @@ class TenantPolicyJdbcIntegrationTest {
     }
 
     @Test
-    void cong_bo_luu_tru_ban_cu_va_trung_version_bao_xung_dot() {
+    void de_xuat_duyet_tu_choi_va_rang_buoc_bon_mat_trong_db() {
         int tenantId = jdbc.sql("INSERT INTO identity.tenant (tenant_code, realm_type, issuer) "
                         + "VALUES ('ticket-policy-it', 'CUSTOMER', 'http://localhost/t/ticket-policy-it') RETURNING id")
                 .query(Integer.class).single();
-        UUID actor = UUID.randomUUID();
+        UUID proposer = UUID.randomUUID();
+        UUID approver = UUID.randomUUID();
         Instant at = Instant.parse("2026-11-02T03:00:00Z");
         assertThat(repository.maxVersion(tenantId)).isZero();
 
-        repository.activate(tenantId, new StoredPolicy(1, StoredPolicy.ACTIVE, "session: { maxActivePerUser: 2 }",
-                actor, at, at));
-        repository.activate(tenantId, new StoredPolicy(2, StoredPolicy.ACTIVE, "session: { maxActivePerUser: 4 }",
-                actor, at.plusSeconds(60), at.plusSeconds(60)));
+        repository.insertDraft(tenantId, draft(1, "session: { maxActivePerUser: 2 }", 0, proposer, at));
+        assertThat(repository.findDraft(tenantId)).get().satisfies(p -> assertThat(p.baseVersion()).isZero());
+        // Mỗi tenant tối đa một bản chờ duyệt (chỉ mục duy nhất).
+        assertThatThrownBy(() -> repository.insertDraft(tenantId, draft(2, "{}", 0, proposer, at)))
+                .satisfies(e -> assertThat(((DomainException) e).error()).isEqualTo(IdentityError.VERSION_CONFLICT));
+        repository.activateDraft(tenantId, 1, approver, at.plusSeconds(60));
 
-        assertThat(repository.maxVersion(tenantId)).isEqualTo(2);
+        repository.insertDraft(tenantId, draft(2, "session: { maxActivePerUser: 4 }", 1, proposer, at));
+        repository.activateDraft(tenantId, 2, approver, at.plusSeconds(120));
+        repository.insertDraft(tenantId, draft(3, "session: { maxActivePerUser: 5 }", 2, proposer, at));
+        repository.rejectDraft(tenantId, 3, proposer, at.plusSeconds(180));
+
         assertThat(repository.lockActive(tenantId)).get().satisfies(p -> {
             assertThat(p.version()).isEqualTo(2);
-            assertThat(p.createdBy()).isEqualTo(actor);
-            assertThat(p.createdAt()).isEqualTo(at.plusSeconds(60));
+            assertThat(p.baseVersion()).isEqualTo(1);
+            assertThat(p.createdBy()).isEqualTo(proposer);
+            assertThat(p.decidedBy()).isEqualTo(approver);
+            assertThat(p.decidedAt()).isEqualTo(at.plusSeconds(120));
         });
         assertThat(repository.history(tenantId))
                 .extracting(StoredPolicy::version, StoredPolicy::status, StoredPolicy::yaml)
-                .containsExactly(org.assertj.core.groups.Tuple.tuple(2, "ACTIVE", null),
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(3, "REJECTED", null),
+                        org.assertj.core.groups.Tuple.tuple(2, "ACTIVE", null),
                         org.assertj.core.groups.Tuple.tuple(1, "ARCHIVED", null));
-        assertThat(repository.findVersion(tenantId, 1)).get()
+        assertThat(repository.findDraft(tenantId)).isEmpty();
+        assertThat(repository.lockVersion(tenantId, 1)).get()
                 .satisfies(p -> assertThat(p.yaml()).isEqualTo("session: { maxActivePerUser: 2 }"));
         assertThat(repository.findActive(tenantId, TenantPolicy.defaults("CUSTOMER"))).get()
                 .satisfies(p -> assertThat(p.session().maxActivePerUser()).isEqualTo(4));
+        assertThat(jdbc.sql("SELECT effective_from FROM identity.tenant_policy WHERE tenant_id = :t AND version = 3")
+                .param("t", tenantId).query(java.sql.Timestamp.class).optional()).isEmpty();
 
-        assertThatThrownBy(() -> repository.activate(tenantId, new StoredPolicy(2, StoredPolicy.ACTIVE, "{}", actor,
-                at, at)))
+        // Đã quyết thì không quyết lại.
+        assertThatThrownBy(() -> repository.rejectDraft(tenantId, 2, approver, at))
                 .satisfies(e -> assertThat(((DomainException) e).error()).isEqualTo(IdentityError.VERSION_CONFLICT));
+        // Ràng buộc DB: người đề xuất không tự kích hoạt được, kể cả khi bỏ qua tầng ứng dụng.
+        repository.insertDraft(tenantId, draft(4, "{}", 2, proposer, at));
+        assertThatThrownBy(() -> repository.activateDraft(tenantId, 4, proposer, at))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    private static StoredPolicy draft(int version, String yaml, int base, UUID proposer, Instant at) {
+        return new StoredPolicy(version, StoredPolicy.DRAFT, yaml, base, proposer, at, null, null);
     }
 }

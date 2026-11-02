@@ -491,34 +491,47 @@ class SecurityChainTest {
     }
 
     @Test
-    void policy_thieu_quyen_bi_403_khong_cong_bo() throws Exception {
+    void policy_thieu_quyen_bi_403_khong_de_xuat() throws Exception {
         grant("identity.user.manage");
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                .put("/api/v1/admin/policies/ticket-staff").header("Authorization", bearer(valid()))
+        mvc.perform(post("/api/v1/admin/policies/ticket-staff/versions").header("Authorization", bearer(valid()))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"yaml\":\"version: 2\",\"expectedVersion\":1}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
-        verify(policyAdmin, never()).publish(any());
+        verify(policyAdmin, never()).propose(any());
     }
 
     @Test
-    void policy_cong_bo_truyen_nguoi_goi_va_version_dang_xem() throws Exception {
+    void policy_de_xuat_truyen_nguoi_goi_va_version_dang_xem() throws Exception {
         grant("identity.policy.manage");
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                .put("/api/v1/admin/policies/ticket-staff").header("Authorization", bearer(valid()))
+        mvc.perform(post("/api/v1/admin/policies/ticket-staff/versions").header("Authorization", bearer(valid()))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"yaml\":\"version: 2\",\"expectedVersion\":1}"))
-                .andExpect(status().isOk());
-        verify(policyAdmin).publish(new vn.hsr.ticket.identity.policy.api.PolicyAdminApi.PublishPolicyCommand(
+                .andExpect(status().isCreated());
+        verify(policyAdmin).propose(new vn.hsr.ticket.identity.policy.api.PolicyAdminApi.ProposePolicyCommand(
                 "ticket-staff", "version: 2", 1, uid));
     }
 
     @Test
-    void policy_cong_bo_thieu_version_dang_xem_tra_422() throws Exception {
+    void policy_de_xuat_thieu_version_dang_xem_tra_422() throws Exception {
         grant("identity.policy.manage");
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                .put("/api/v1/admin/policies/ticket-staff").header("Authorization", bearer(valid()))
+        mvc.perform(post("/api/v1/admin/policies/ticket-staff/versions").header("Authorization", bearer(valid()))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"yaml\":\"version: 2\"}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
-        verify(policyAdmin, never()).publish(any());
+        verify(policyAdmin, never()).propose(any());
+    }
+
+    @Test
+    void policy_duyet_va_tu_choi_truyen_nguoi_goi_va_can_xac_thuc_gan_day() throws Exception {
+        grant("identity.policy.manage");
+        mvc.perform(post("/api/v1/admin/policies/ticket-staff/versions/3/approve")
+                .header("Authorization", bearer(valid()))).andExpect(status().isOk());
+        verify(policyAdmin).approve("ticket-staff", 3, uid);
+        mvc.perform(post("/api/v1/admin/policies/ticket-staff/versions/4/reject")
+                .header("Authorization", bearer(valid()))).andExpect(status().isNoContent());
+        verify(policyAdmin).reject("ticket-staff", 4, uid);
+
+        mvc.perform(post("/api/v1/admin/policies/ticket-staff/versions/5/approve")
+                .header("Authorization", bearer(tokenWithoutAuthTime())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
+        verify(policyAdmin, never()).approve("ticket-staff", 5, uid);
     }
 
     @Test
@@ -526,7 +539,7 @@ class SecurityChainTest {
         grant("identity.policy.manage");
         when(policyAdmin.current("ticket-customer")).thenReturn(
                 new vn.hsr.ticket.identity.policy.api.PolicyAdminApi.PolicyVersionView("ticket-customer", 3, "ACTIVE",
-                        "version: 3", uid, Instant.parse("2026-11-02T00:00:00Z")));
+                        "version: 3", 2, uid, Instant.parse("2026-11-02T00:00:00Z"), null, null));
         mvc.perform(get("/api/v1/admin/policies/ticket-customer")
                 .header("Authorization", bearer(tokenWithoutAuthTime())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3))
