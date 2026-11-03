@@ -3,6 +3,7 @@ package vn.hsr.ticket.identity.account.api;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import vn.hsr.ticket.identity.shared.kernel.BatchResult;
 
 /** API công khai của module account. */
 public interface AccountApi {
@@ -72,6 +73,14 @@ public interface AccountApi {
      * @throws vn.hsr.ticket.identity.shared.kernel.DomainException NOT_FOUND hoặc FORBIDDEN
      */
     void disable(UUID userId, String reason, UUID disabledBy);
+
+    /**
+     * Job {@code identity_disable_inactive} (BR-242): vô hiệu tài khoản ACTIVE của realm {@code tenantCode} không đăng
+     * nhập trong {@code inactiveFor} (chưa đăng nhập lần nào thì tính từ lúc tạo), tối đa {@code limit} tài khoản mỗi
+     * lượt. Như {@link #disable} với lý do {@code INACTIVE}, người vô hiệu {@code null} (hệ thống). Mỗi tài khoản một
+     * transaction, đọc lại và kiểm lại điều kiện trước khi ghi nên chạy song song trên nhiều pod không vô hiệu hai lần.
+     */
+    BatchResult disableInactive(String tenantCode, java.time.Duration inactiveFor, int limit);
 
     /** Kích hoạt lại tài khoản đang bị vô hiệu hoá. Phiên đã thu hồi không khôi phục. */
     void enable(UUID userId);

@@ -1,6 +1,7 @@
 package vn.hsr.ticket.identity.account.application;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -33,6 +34,7 @@ import vn.hsr.ticket.identity.account.domain.UserIdentifier;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.session.api.SessionApi;
 import vn.hsr.ticket.identity.policy.api.TenantView;
+import vn.hsr.ticket.identity.shared.kernel.BatchResult;
 import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import vn.hsr.ticket.identity.shared.kernel.Topics;
@@ -47,6 +49,8 @@ public class AccountService implements AccountApi {
     static final String PHONE_CONTEXT = "identifier:phone";
     static final String EMAIL_CONTEXT = "identifier:email";
     static final int MAX_CONSENTS = 20;
+    /** {@code user_account.disabled_reason} khi job vô hiệu tài khoản không hoạt động. */
+    public static final String INACTIVE_REASON = "INACTIVE";
     private static final Pattern CONSENT_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
 
     private final UserAccountRepository repository;
@@ -202,16 +206,42 @@ public class AccountService implements AccountApi {
         if (userId.equals(disabledBy)) {
             throw new DomainException(IdentityError.FORBIDDEN, "Không thể tự vô hiệu hoá chính mình");
         }
-        unitOfWork.run(() -> {
-            UserAccount account = repository.findById(userId)
-                    .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
-            account.disable(reason);
-            repository.save(account);
-            // Token đã cấp còn sống tới 15 phút: thu hồi phiên và đặt mốc uid để chặn ngay (mục 5.3).
-            sessions.revokeAll(userId, "ACCOUNT_DISABLED");
-            outbox.append(OutboxPort.OutboxMessage.of("UserAccount", userId.toString(), Topics.USER_DISABLED,
-                    "UserDisabled", new UserDisabledPayload(userId, disabledBy, clock.instant())));
-        });
+        unitOfWork.run(() -> disable(repository.findById(userId)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND)), reason, disabledBy));
+    }
+
+    @Override
+    public BatchResult disableInactive(String tenantCode, Duration inactiveFor, int limit) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        Instant cutoff = clock.instant().minus(inactiveFor);
+        int disabled = 0;
+        int failed = 0;
+        for (UUID userId : repository.findInactiveIds(tenant.id(), cutoff, limit)) {
+            try {
+                // Đọc lại trong transaction: người dùng vừa đăng nhập hoặc pod khác vừa vô hiệu thì bỏ qua.
+                boolean changed = unitOfWork.execute(() -> repository.findById(userId)
+                        .filter(a -> a.status() == AccountStatus.ACTIVE && a.inactiveSince(cutoff))
+                        .map(a -> {
+                            disable(a, INACTIVE_REASON, null);
+                            return true;
+                        }).orElse(false));
+                if (changed) {
+                    disabled++;
+                }
+            } catch (RuntimeException e) {
+                failed++;
+            }
+        }
+        return new BatchResult(disabled, failed);
+    }
+
+    private void disable(UserAccount account, String reason, UUID disabledBy) {
+        account.disable(reason);
+        repository.save(account);
+        // Token đã cấp còn sống tới 15 phút: thu hồi phiên và đặt mốc uid để chặn ngay (mục 5.3).
+        sessions.revokeAll(account.id(), "ACCOUNT_DISABLED");
+        outbox.append(OutboxPort.OutboxMessage.of("UserAccount", account.id().toString(), Topics.USER_DISABLED,
+                "UserDisabled", new UserDisabledPayload(account.id(), disabledBy, clock.instant())));
     }
 
     @Override

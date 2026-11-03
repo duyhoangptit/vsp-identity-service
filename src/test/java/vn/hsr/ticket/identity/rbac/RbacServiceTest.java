@@ -96,6 +96,22 @@ class RbacServiceTest {
                 return requests.values().stream().filter(q -> q.status() == RoleAssignmentRequest.Status.PENDING)
                         .toList();
             }
+
+            public int expirePendingRequests(java.time.Instant cutoff, java.time.Instant now) {
+                List<RoleAssignmentRequest> expired = requests.values().stream()
+                        .filter(q -> q.status() == RoleAssignmentRequest.Status.PENDING
+                                && q.createdAt().isBefore(cutoff)).toList();
+                expired.forEach(q -> q.expire(now));
+                return expired.size();
+            }
+
+            public List<UserRole> findRecertificationDue(int t, java.time.Instant cutoff, int limit) {
+                return userRoles.stream()
+                        .filter(r -> roleById.get(r.roleId()).sensitive()
+                                && r.status() == vn.hsr.ticket.identity.rbac.domain.AssignmentStatus.ACTIVE
+                                && r.reviewedAt().isBefore(cutoff))
+                        .sorted(java.util.Comparator.comparing(UserRole::reviewedAt)).limit(limit).toList();
+            }
         };
         var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), w.clock, Duration.ofSeconds(60));
         rbac = new RbacService(roles, repo, tenants, w.sessions, w.accounts, w.outbox, w.uow, w.clock);
@@ -303,6 +319,100 @@ class RbacServiceTest {
         assertThat(w.outbox.count(Topics.ROLE_REVOKED)).isOne();
         assertThat(rbac.activatePendingMfa(user)).isZero();
         assertThat(rbac.permissionsOf(user)).isEmpty();
+    }
+
+    // ---- yêu cầu gán vai trò hết hạn
+
+    @Test
+    void yeu_cau_cho_duyet_qua_han_thi_het_han_va_khong_duyet_duoc() {
+        UUID user = user();
+        var outcome = rbac.assign(new AssignRoleCommand("CUSTOMER", user, "SYSTEM_ADMIN", Map.of(), admin1));
+        w.clock.advance(Duration.ofDays(6));
+        assertThat(rbac.expirePendingRequests(Duration.ofDays(7))).isZero();
+
+        w.clock.advance(Duration.ofDays(2));
+        assertThat(rbac.expirePendingRequests(Duration.ofDays(7))).isOne();
+
+        assertThat(requests.get(outcome.pendingRequestId()).status()).isEqualTo(RoleAssignmentRequest.Status.EXPIRED);
+        assertThat(rbac.pendingRequests("CUSTOMER")).isEmpty();
+        assertThatThrownBy(() -> rbac.approve(outcome.pendingRequestId(), admin2))
+                .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.VALIDATION_FAILED));
+        assertThat(rbac.permissionsOf(user)).isEmpty();
+    }
+
+    @Test
+    void yeu_cau_da_quyet_khong_bi_het_han() {
+        UUID user = user();
+        var outcome = rbac.assign(new AssignRoleCommand("CUSTOMER", user, "SYSTEM_ADMIN", Map.of(), admin1));
+        rbac.reject(outcome.pendingRequestId(), admin2);
+        w.clock.advance(Duration.ofDays(30));
+
+        assertThat(rbac.expirePendingRequests(Duration.ofDays(7))).isZero();
+        assertThat(requests.get(outcome.pendingRequestId()).status()).isEqualTo(RoleAssignmentRequest.Status.REJECTED);
+    }
+
+    // ---- rà soát quyền định kỳ
+
+    private UUID activeAdmin() {
+        UUID user = user();
+        mfaSession(user);
+        var outcome = rbac.assign(new AssignRoleCommand("CUSTOMER", user, "SYSTEM_ADMIN", Map.of(), admin1));
+        rbac.approve(outcome.pendingRequestId(), admin2);
+        return user;
+    }
+
+    @Test
+    void vai_tro_nhay_cam_qua_180_ngay_chua_ra_soat_thi_duoc_nhac() {
+        UUID user = activeAdmin();
+        rbac.assign(new AssignRoleCommand("CUSTOMER", user, "OPS_VIEWER", Map.of(), admin1));
+        w.clock.advance(Duration.ofDays(179));
+        assertThat(rbac.remindRecertification("CUSTOMER", Duration.ofDays(180), 100)).isZero();
+
+        w.clock.advance(Duration.ofDays(2));
+        assertThat(rbac.remindRecertification("CUSTOMER", Duration.ofDays(180), 100)).isOne();
+
+        // Vai trò thường không cần rà soát định kỳ.
+        assertThat(w.outbox.messages).filteredOn(m -> m.topic().equals(Topics.ROLE_RECERTIFICATION_DUE))
+                .singleElement().satisfies(m -> assertThat(m.payload())
+                        .isInstanceOfSatisfying(vn.hsr.ticket.identity.rbac.api.RoleRecertificationDuePayload.class,
+                                p -> {
+                                    assertThat(p.userId()).isEqualTo(user);
+                                    assertThat(p.roleCode()).isEqualTo("SYSTEM_ADMIN");
+                                    assertThat(p.dueAt()).isEqualTo(p.lastReviewedAt().plus(Duration.ofDays(180)));
+                                }));
+        // Không tự thu hồi.
+        assertThat(rbac.activeRoleCodes(user)).contains("SYSTEM_ADMIN");
+    }
+
+    @Test
+    void ra_soat_dat_lai_moc_va_phat_su_kien() {
+        UUID user = activeAdmin();
+        w.clock.advance(Duration.ofDays(181));
+        assertThat(rbac.recertificationDue("CUSTOMER", Duration.ofDays(180), 100)).hasSize(1);
+
+        rbac.recertify("CUSTOMER", user, "SYSTEM_ADMIN", admin2);
+
+        assertThat(rbac.recertificationDue("CUSTOMER", Duration.ofDays(180), 100)).isEmpty();
+        assertThat(roleOf(user, ADMIN).lastRecertifiedAt()).isEqualTo(w.clock.instant());
+        assertThat(w.outbox.messages).filteredOn(m -> m.topic().equals(Topics.ROLE_RECERTIFIED)).singleElement()
+                .satisfies(m -> assertThat(((vn.hsr.ticket.identity.rbac.api.RoleRecertifiedPayload) m.payload())
+                        .recertifiedBy()).isEqualTo(admin2));
+    }
+
+    @Test
+    void khong_tu_ra_soat_quyen_cua_chinh_minh() {
+        UUID user = activeAdmin();
+
+        assertThatThrownBy(() -> rbac.recertify("CUSTOMER", user, "SYSTEM_ADMIN", user))
+                .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.FORBIDDEN));
+    }
+
+    @Test
+    void ra_soat_vai_tro_khong_hieu_luc_tra_not_found() {
+        UUID user = approvedWithoutMfa();
+
+        assertThatThrownBy(() -> rbac.recertify("CUSTOMER", user, "SYSTEM_ADMIN", admin2))
+                .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.NOT_FOUND));
     }
 
     @Test

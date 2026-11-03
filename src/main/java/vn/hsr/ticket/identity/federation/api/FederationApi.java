@@ -1,5 +1,6 @@
 package vn.hsr.ticket.identity.federation.api;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,4 +24,7 @@ public interface FederationApi {
 
     /** Tài khoản đã gắn với một danh tính của IdP {@code providerCode} chưa. */
     boolean isLinked(UUID userId, String providerCode);
+
+    /** Mọi liên kết của realm với IdP {@code providerCode} (đối chiếu danh sách nhân viên với authentik). */
+    List<FederatedLinkView> listLinks(String tenantCode, String providerCode);
 }

@@ -103,6 +103,27 @@ public class JdbcRbacRepository implements RbacRepository {
                 """).param("t", tenantId).query((rs, n) -> mapRequest(rs)).list();
     }
 
+    @Override
+    public int expirePendingRequests(Instant cutoff, Instant now) {
+        return jdbc.sql("""
+                UPDATE identity.role_assignment_request SET status = 'EXPIRED', decided_at = :now
+                WHERE status = 'PENDING' AND created_at < :cutoff
+                """).param("now", ts(now)).param("cutoff", ts(cutoff)).update();
+    }
+
+    @Override
+    public List<UserRole> findRecertificationDue(int tenantId, Instant cutoff, int limit) {
+        return jdbc.sql("""
+                SELECT ur.* FROM identity.user_role ur
+                JOIN identity.role r ON r.id = ur.role_id
+                WHERE r.tenant_id = :t AND r.is_sensitive AND ur.status = 'ACTIVE'
+                  AND COALESCE(ur.last_recertified_at, ur.granted_at) < :cutoff
+                ORDER BY COALESCE(ur.last_recertified_at, ur.granted_at), ur.user_id, ur.role_id
+                LIMIT :limit
+                """).param("t", tenantId).param("cutoff", ts(cutoff)).param("limit", limit)
+                .query((rs, n) -> mapRole(rs)).list();
+    }
+
     private UserRole mapRole(ResultSet rs) throws SQLException {
         return new UserRole(rs.getObject("user_id", UUID.class), rs.getInt("role_id"),
                 scope(rs.getString("scope")), AssignmentStatus.valueOf(rs.getString("status")),
@@ -120,7 +141,8 @@ public class JdbcRbacRepository implements RbacRepository {
         switch (RoleAssignmentRequest.Status.valueOf(rs.getString("status"))) {
             case APPROVED -> q.approve(approver, decidedAt);
             case REJECTED -> q.reject(approver, decidedAt);
-            default -> { }
+            case EXPIRED -> q.expire(decidedAt);
+            case PENDING -> { }
         }
         return q;
     }

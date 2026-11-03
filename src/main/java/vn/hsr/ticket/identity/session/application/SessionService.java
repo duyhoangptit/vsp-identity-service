@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 import vn.hsr.ticket.identity.session.api.OpenSessionCommand;
 import vn.hsr.ticket.identity.session.api.SessionApi;
+import vn.hsr.ticket.identity.session.api.SessionPurgeResult;
 import vn.hsr.ticket.identity.session.api.SessionRevokedPayload;
 import vn.hsr.ticket.identity.session.api.SessionView;
 import vn.hsr.ticket.identity.session.domain.AuthSession;
@@ -41,6 +42,34 @@ public class SessionService implements SessionApi {
         this.unitOfWork = unitOfWork;
         this.clock = clock;
         this.accessTokenTtl = accessTokenTtl;
+    }
+
+    @Override
+    public SessionPurgeResult purge(Duration retention, Duration anonymizeAfter, int batchSize, int maxBatches) {
+        Instant now = clock.instant();
+        Instant expiredCutoff = now.minus(retention);
+        Instant anonymizeCutoff = now.minus(anonymizeAfter);
+        Batches deleted = inBatches(() -> repository.deleteExpiredBefore(expiredCutoff, batchSize), batchSize,
+                maxBatches);
+        Batches anonymized = inBatches(() -> repository.anonymizeCreatedBefore(anonymizeCutoff, batchSize), batchSize,
+                maxBatches);
+        return new SessionPurgeResult(deleted.rows(), anonymized.rows(), deleted.complete() && anonymized.complete());
+    }
+
+    private record Batches(int rows, boolean complete) {
+    }
+
+    /** Chạy {@code batch} (mỗi lần một transaction) tới khi một lô thiếu dòng hoặc đủ {@code maxBatches} lô. */
+    private Batches inBatches(java.util.function.IntSupplier batch, int batchSize, int maxBatches) {
+        int total = 0;
+        for (int i = 0; i < maxBatches; i++) {
+            int n = unitOfWork.execute(batch::getAsInt);
+            total += n;
+            if (n < batchSize) {
+                return new Batches(total, true);
+            }
+        }
+        return new Batches(total, false);
     }
 
     @Override

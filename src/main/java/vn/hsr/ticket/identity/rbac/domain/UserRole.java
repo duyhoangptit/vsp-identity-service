@@ -44,6 +44,16 @@ public final class UserRole {
         grantedAt = now;
     }
 
+    /** Người có quyền duyệt xác nhận vai trò vẫn cần thiết (rà soát định kỳ, BR-242). */
+    public void recertify(Instant now) {
+        lastRecertifiedAt = now;
+    }
+
+    /** Lần rà soát gần nhất, chưa rà soát lần nào thì lúc vào trạng thái hiện tại. */
+    public Instant reviewedAt() {
+        return lastRecertifiedAt != null ? lastRecertifiedAt : grantedAt;
+    }
+
     /** Quá hạn thiết lập MFA: khoá, muốn có lại phải gán và duyệt lại. */
     public void lock() {
         status = AssignmentStatus.LOCKED;

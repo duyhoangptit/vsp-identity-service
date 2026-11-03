@@ -64,6 +64,26 @@ public class JdbcSessionRepository implements SessionRepository {
     }
 
     @Override
+    public int deleteExpiredBefore(Instant cutoff, int limit) {
+        // Theo lô để không giữ khoá và WAL lớn; dùng chỉ mục ix_auth_session_expires_at.
+        return jdbc.sql("""
+                DELETE FROM identity.auth_session WHERE id IN (
+                    SELECT id FROM identity.auth_session WHERE expires_at < :cutoff
+                    LIMIT :limit FOR UPDATE SKIP LOCKED)
+                """).param("cutoff", Timestamp.from(cutoff)).param("limit", limit).update();
+    }
+
+    @Override
+    public int anonymizeCreatedBefore(Instant cutoff, int limit) {
+        return jdbc.sql("""
+                UPDATE identity.auth_session SET ip_address = NULL, user_agent = NULL WHERE id IN (
+                    SELECT id FROM identity.auth_session
+                    WHERE created_at < :cutoff AND (ip_address IS NOT NULL OR user_agent IS NOT NULL)
+                    LIMIT :limit FOR UPDATE SKIP LOCKED)
+                """).param("cutoff", Timestamp.from(cutoff)).param("limit", limit).update();
+    }
+
+    @Override
     public Optional<AuthSession> findById(UUID id) {
         return jdbc.sql("SELECT * FROM identity.auth_session WHERE id = :id").param("id", id)
                 .query((rs, n) -> map(rs)).optional();

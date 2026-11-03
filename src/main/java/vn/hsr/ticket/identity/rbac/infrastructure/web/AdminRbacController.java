@@ -2,6 +2,7 @@ package vn.hsr.ticket.identity.rbac.infrastructure.web;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,6 +24,7 @@ import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
 import vn.hsr.ticket.identity.rbac.api.AssignmentOutcome;
 import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
+import vn.hsr.ticket.identity.rbac.api.RecertificationDueView;
 import vn.hsr.ticket.identity.rbac.api.RoleView;
 import vn.hsr.ticket.identity.shared.infrastructure.security.AdminPermissionGuard;
 
@@ -37,12 +39,15 @@ public class AdminRbacController {
     private final RbacApi rbac;
     private final AdminPermissionGuard guard;
     private final String staffTenant;
+    private final Duration recertifyEvery;
 
     public AdminRbacController(RbacApi rbac, AdminPermissionGuard guard,
-                               @Value("${identity.staff-tenant:ticket-staff}") String staffTenant) {
+                               @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+                               @Value("${identity.jobs.recertify-reminder.every:180d}") Duration recertifyEvery) {
         this.rbac = rbac;
         this.guard = guard;
         this.staffTenant = staffTenant;
+        this.recertifyEvery = recertifyEvery;
     }
 
     @PutMapping("/users/{id}/roles")
@@ -97,6 +102,21 @@ public class AdminRbacController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reject(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID requestId) {
         rbac.reject(requestId, guard.requireRecent(jwt, AdminPermissionGuard.ROLE_APPROVE));
+    }
+
+    /** Vai trò nhạy cảm quá hạn rà soát (BR-242), cũ nhất trước, tối đa 500 dòng. */
+    @GetMapping("/role-recertifications")
+    public List<RecertificationDueView> recertificationDue(@AuthenticationPrincipal Jwt jwt) {
+        guard.require(jwt, AdminPermissionGuard.ROLE_APPROVE);
+        return rbac.recertificationDue(staffTenant, recertifyEvery, 500);
+    }
+
+    /** Xác nhận vai trò vẫn cần thiết; không tự rà soát quyền của chính mình. */
+    @PostMapping("/users/{id}/roles/{roleCode}/recertify")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void recertify(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
+                          @PathVariable("roleCode") String roleCode) {
+        rbac.recertify(staffTenant, userId, roleCode, guard.requireRecent(jwt, AdminPermissionGuard.ROLE_APPROVE));
     }
 
     public record AssignBody(@NotBlank String roleCode, Map<String, Object> scope) {

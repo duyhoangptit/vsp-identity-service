@@ -76,6 +76,14 @@ import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantReposi
 import vn.hsr.ticket.identity.policy.infrastructure.yaml.YamlPolicyParser;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.rbac.infrastructure.scheduling.PendingMfaLockJob;
+import vn.hsr.ticket.identity.rbac.infrastructure.scheduling.RecertificationReminderJob;
+import vn.hsr.ticket.identity.rbac.infrastructure.scheduling.RoleRequestExpiryJob;
+import vn.hsr.ticket.identity.account.infrastructure.scheduling.InactiveAccountDisableJob;
+import vn.hsr.ticket.identity.session.infrastructure.scheduling.SessionPurgeJob;
+import vn.hsr.ticket.identity.staffbroker.api.StaffReconcileApi;
+import vn.hsr.ticket.identity.staffbroker.application.StaffReconcileService;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.client.AuthentikUserDirectory;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.scheduling.StaffReconcileJob;
 import vn.hsr.ticket.identity.rbac.application.RbacService;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
 import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
@@ -473,6 +481,41 @@ public class IdentityBeans {
         return new PendingMfaLockJob(rbac, policies, staffTenant);
     }
 
+    // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
+    @Bean
+    RoleRequestExpiryJob roleRequestExpiryJob(RbacApi rbac,
+                                              @Value("${identity.jobs.expire-role-request.ttl:7d}") Duration ttl) {
+        return new RoleRequestExpiryJob(rbac, ttl);
+    }
+
+    // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
+    @Bean
+    RecertificationReminderJob recertificationReminderJob(
+            RbacApi rbac, @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+            @Value("${identity.jobs.recertify-reminder.every:180d}") Duration every,
+            @Value("${identity.jobs.recertify-reminder.batch-size:1000}") int batchSize) {
+        return new RecertificationReminderJob(rbac, staffTenant, every, batchSize);
+    }
+
+    // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
+    @Bean
+    InactiveAccountDisableJob inactiveAccountDisableJob(
+            AccountApi accounts, @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+            @Value("${identity.jobs.disable-inactive.inactive-for:90d}") Duration inactiveFor,
+            @Value("${identity.jobs.disable-inactive.batch-size:500}") int batchSize) {
+        return new InactiveAccountDisableJob(accounts, staffTenant, inactiveFor, batchSize);
+    }
+
+    // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
+    @Bean
+    SessionPurgeJob sessionPurgeJob(SessionApi sessions,
+                                    @Value("${identity.jobs.session-purge.retention:90d}") Duration retention,
+                                    @Value("${identity.jobs.session-purge.anonymize-after:365d}") Duration anonymizeAfter,
+                                    @Value("${identity.jobs.session-purge.batch-size:5000}") int batchSize,
+                                    @Value("${identity.jobs.session-purge.max-batches:200}") int maxBatches) {
+        return new SessionPurgeJob(sessions, retention, anonymizeAfter, batchSize, maxBatches);
+    }
+
     @Bean
     StaffClaimsPort staffClaims(RbacApi rbac) {
         return new RbacStaffClaimsAdapter(rbac);
@@ -611,6 +654,33 @@ public class IdentityBeans {
                                         FederationApi federation, PiiCipherPort cipher, OutboxPort outbox,
                                         UnitOfWorkPort uow, Clock clock) {
         return new StaffDirectoryService(staffTenant, profiles, accounts, rbac, federation, cipher, outbox, uow, clock);
+    }
+
+    /**
+     * Đối chiếu nhân viên với authentik ({@code identity_staff_reconcile}), chỉ khi
+     * {@code identity.sso.reconcile.enabled=true}. Token API authentik: TODO(vault).
+     */
+    @Bean
+    @ConditionalOnProperty(name = "identity.sso.reconcile.enabled", havingValue = "true")
+    StaffReconcileApi staffReconcileApi(@Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+                                        @Value("${identity.sso.reconcile.api-url:}") String apiUrl,
+                                        @Value("${identity.sso.reconcile.api-token:}") String apiToken,
+                                        @Value("${identity.sso.reconcile.subject-field:uid}") String subjectField,
+                                        @Value("${identity.sso.reconcile.max-disable-per-run:20}") int maxDisable,
+                                        FederationApi federation, AccountApi accounts, JsonMapper json) {
+        var factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(2));
+        factory.setReadTimeout(Duration.ofSeconds(10));
+        var directory = new AuthentikUserDirectory(RestClient.builder().requestFactory(factory).build(), json, apiUrl,
+                apiToken, subjectField);
+        return new StaffReconcileService(staffTenant, federation, accounts, directory, maxDisable);
+    }
+
+    // TODO(deployment-profile): job này thuộc identity-admin (mục 3.1).
+    @Bean
+    @ConditionalOnProperty(name = "identity.sso.reconcile.enabled", havingValue = "true")
+    StaffReconcileJob staffReconcileJob(StaffReconcileApi reconcile) {
+        return new StaffReconcileJob(reconcile);
     }
 
     // ---- đăng nhập mạng xã hội

@@ -107,6 +107,11 @@ public final class UserAccount {
         }
     }
 
+    /** Không dùng từ trước {@code cutoff}: lần đăng nhập cuối (chưa đăng nhập lần nào thì lúc tạo) cũ hơn mốc. */
+    public boolean inactiveSince(Instant cutoff) {
+        return (lastLoginAt != null ? lastLoginAt : createdAt).isBefore(cutoff);
+    }
+
     public void disable(String reason) {
         ensureNotDeleted();
         status = AccountStatus.DISABLED;

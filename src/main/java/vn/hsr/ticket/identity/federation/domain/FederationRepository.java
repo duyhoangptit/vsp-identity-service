@@ -1,7 +1,9 @@
 package vn.hsr.ticket.identity.federation.domain;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import vn.hsr.ticket.identity.federation.api.FederatedLinkView;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 
 public interface FederationRepository {
@@ -19,4 +21,6 @@ public interface FederationRepository {
     void unlinkAll(UUID userId);
 
     boolean isLinked(UUID userId, String providerCode);
+
+    List<FederatedLinkView> listLinks(int tenantId, String providerCode);
 }

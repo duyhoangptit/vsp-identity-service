@@ -333,6 +333,15 @@ public final class Fakes {
                             && java.util.Arrays.equals(i.valueHash(), valueHash)))
                     .findFirst();
         }
+
+        @Override
+        public List<UUID> findInactiveIds(int tenantId, Instant cutoff, int limit) {
+            return byId.values().stream()
+                    .filter(a -> a.tenantId() == tenantId
+                            && a.status() == vn.hsr.ticket.identity.account.domain.AccountStatus.ACTIVE
+                            && a.inactiveSince(cutoff))
+                    .map(UserAccount::id).sorted().limit(limit).toList();
+        }
     }
 
     /** Các version {@code tenant_policy} theo tenant id, YAML đọc bằng parser thật; không có bản ACTIVE thì mặc định. */
@@ -531,6 +540,20 @@ public final class Fakes {
             }
             session.reauthenticate(at);
             return true;
+        }
+
+        @Override
+        public int deleteExpiredBefore(Instant cutoff, int limit) {
+            List<UUID> ids = byId.values().stream().filter(s -> s.expiresAt().isBefore(cutoff)).map(AuthSession::id)
+                    .sorted().limit(limit).toList();
+            ids.forEach(byId::remove);
+            return ids.size();
+        }
+
+        /** {@link AuthSession} không giữ IP/user agent: không có gì để ẩn danh. */
+        @Override
+        public int anonymizeCreatedBefore(Instant cutoff, int limit) {
+            return 0;
         }
     }
 
@@ -908,10 +931,12 @@ public final class Fakes {
         public final Map<UUID, List<String>> linksByUser = new HashMap<>();
         /** Cấu hình OIDC của đối tác theo mã kênh. */
         public final Map<String, IdpConfigView> partnerIdps = new HashMap<>();
+        /** Cấu hình IdP trả cho mọi realm và provider; null là chưa cấu hình. */
+        public IdpConfigView idp;
 
         @Override
         public Optional<IdpConfigView> idpConfig(String tenantCode, String providerCode) {
-            return Optional.empty();
+            return Optional.ofNullable(idp);
         }
 
         @Override
@@ -942,6 +967,17 @@ public final class Fakes {
         @Override
         public Optional<IdpConfigView> partnerIdpConfig(String tenantCode, String channelCode) {
             return Optional.ofNullable(partnerIdps.get(channelCode));
+        }
+
+        /** Không phân biệt realm và provider: trả mọi liên kết. */
+        @Override
+        public List<vn.hsr.ticket.identity.federation.api.FederatedLinkView> listLinks(String tenantCode,
+                                                                                       String providerCode) {
+            List<vn.hsr.ticket.identity.federation.api.FederatedLinkView> result = new ArrayList<>();
+            linksByUser.forEach((userId, keys) -> keys.forEach(k -> result.add(
+                    new vn.hsr.ticket.identity.federation.api.FederatedLinkView(userId,
+                            k.substring(0, k.indexOf('|')), k.substring(k.indexOf('|') + 1)))));
+            return result;
         }
 
         @Override

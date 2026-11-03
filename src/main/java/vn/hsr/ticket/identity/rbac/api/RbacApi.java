@@ -39,6 +39,32 @@ public interface RbacApi {
      */
     int lockExpiredPendingMfa(java.time.Duration deadline);
 
+    /**
+     * Job {@code identity_expire_role_request}: yêu cầu gán vai trò chờ duyệt quá {@code ttl} chuyển sang EXPIRED,
+     * không duyệt được nữa. @return số yêu cầu hết hạn
+     */
+    int expirePendingRequests(java.time.Duration ttl);
+
+    /**
+     * Vai trò nhạy cảm đang hiệu lực của realm chưa được rà soát trong {@code every} (BR-242), cũ nhất trước, tối đa
+     * {@code limit} dòng.
+     */
+    List<RecertificationDueView> recertificationDue(String tenantCode, java.time.Duration every, int limit);
+
+    /**
+     * Job {@code identity_recertify_reminder}: phát {@code identity.role.recertification_due.v1} cho mỗi vai trò của
+     * {@link #recertificationDue}. Không tự thu hồi: chưa rà soát thì lượt sau nhắc lại. @return số vai trò được nhắc
+     */
+    int remindRecertification(String tenantCode, java.time.Duration every, int limit);
+
+    /**
+     * Xác nhận vai trò ACTIVE vẫn cần thiết: đặt {@code last_recertified_at} và phát {@code identity.role.recertified.v1}.
+     *
+     * @throws vn.hsr.ticket.identity.shared.kernel.DomainException NOT_FOUND nếu vai trò không đang hiệu lực, FORBIDDEN
+     *         nếu tự rà soát quyền của chính mình
+     */
+    void recertify(String tenantCode, UUID userId, String roleCode, UUID recertifiedBy);
+
     /** Ma trận vai trò x permission của một realm. */
     List<RoleView> listRoles(String tenantCode);
 

@@ -31,4 +31,16 @@ public interface SessionRepository {
      * thu hồi. @return {@code false} nếu phiên không còn (đã thu hồi hoặc không tồn tại)
      */
     boolean reauthenticate(UUID sessionId, Instant at);
+
+    /**
+     * Xoá tối đa {@code limit} phiên hết hạn trước {@code cutoff} (phiên đã thu hồi giữ {@code expires_at} ban đầu nên
+     * bị xoá theo cùng mốc). Dòng đang bị transaction khác khoá được bỏ qua. @return số dòng đã xoá
+     */
+    int deleteExpiredBefore(Instant cutoff, int limit);
+
+    /**
+     * Xoá IP và user agent của tối đa {@code limit} phiên tạo trước {@code cutoff} còn giữ hai trường này.
+     * @return số dòng đã ẩn danh
+     */
+    int anonymizeCreatedBefore(Instant cutoff, int limit);
 }

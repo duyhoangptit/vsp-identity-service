@@ -82,6 +82,18 @@ public class JdbcUserAccountRepository implements UserAccountRepository {
                 .query((rs, n) -> map(rs)).optional();
     }
 
+    @Override
+    public List<UUID> findInactiveIds(int tenantId, Instant cutoff, int limit) {
+        // Nhánh last_login_at dùng chỉ mục ix_user_account_last_login_at_active.
+        return jdbc.sql("""
+                SELECT id FROM identity.user_account
+                WHERE tenant_id = :tenant AND status = 'ACTIVE'
+                  AND (last_login_at < :cutoff OR (last_login_at IS NULL AND created_at < :cutoff))
+                ORDER BY id LIMIT :limit
+                """).param("tenant", tenantId).param("cutoff", ts(cutoff)).param("limit", limit)
+                .query(UUID.class).list();
+    }
+
     private boolean exists(UUID id) {
         return jdbc.sql("SELECT count(*) FROM identity.user_account WHERE id = :id").param("id", id)
                 .query(Long.class).single() > 0;

@@ -1,7 +1,9 @@
 package vn.hsr.ticket.identity.federation.application;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import vn.hsr.ticket.identity.federation.api.FederatedLinkView;
 import vn.hsr.ticket.identity.federation.api.FederationApi;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.federation.domain.FederationRepository;
@@ -45,6 +47,11 @@ public class FederationService implements FederationApi {
     @Override
     public boolean isLinked(UUID userId, String providerCode) {
         return repository.isLinked(userId, providerCode);
+    }
+
+    @Override
+    public List<FederatedLinkView> listLinks(String tenantCode, String providerCode) {
+        return repository.listLinks(tenants.requireByCode(tenantCode).id(), providerCode);
     }
 
     @Override

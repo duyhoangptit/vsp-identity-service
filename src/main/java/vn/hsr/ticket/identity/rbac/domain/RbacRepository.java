@@ -23,4 +23,18 @@ public interface RbacRepository {
 
     /** Yêu cầu đang chờ duyệt của các vai trò thuộc tenant, cũ nhất trước. */
     List<RoleAssignmentRequest> findPendingRequests(int tenantId);
+
+    /**
+     * Chuyển mọi yêu cầu còn PENDING tạo trước {@code cutoff} sang EXPIRED ({@code decided_at = now}) bằng một câu
+     * UPDATE có điều kiện {@code status = 'PENDING'}: yêu cầu vừa được duyệt hay từ chối song song không bị ghi đè.
+     *
+     * @return số yêu cầu hết hạn
+     */
+    int expirePendingRequests(java.time.Instant cutoff, java.time.Instant now);
+
+    /**
+     * Vai trò nhạy cảm đang ACTIVE của tenant mà lần rà soát gần nhất ({@code last_recertified_at}, chưa có thì
+     * {@code granted_at}) trước {@code cutoff}, cũ nhất trước, tối đa {@code limit} dòng.
+     */
+    List<UserRole> findRecertificationDue(int tenantId, java.time.Instant cutoff, int limit);
 }

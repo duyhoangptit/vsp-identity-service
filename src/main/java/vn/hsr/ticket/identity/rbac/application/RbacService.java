@@ -23,7 +23,10 @@ import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
 import vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant;
 import vn.hsr.ticket.identity.rbac.api.AuthzContextView;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
+import vn.hsr.ticket.identity.rbac.api.RecertificationDueView;
 import vn.hsr.ticket.identity.rbac.api.RoleAssignedPayload;
+import vn.hsr.ticket.identity.rbac.api.RoleRecertificationDuePayload;
+import vn.hsr.ticket.identity.rbac.api.RoleRecertifiedPayload;
 import vn.hsr.ticket.identity.rbac.api.RoleRevokedPayload;
 import vn.hsr.ticket.identity.rbac.api.RoleView;
 import vn.hsr.ticket.identity.rbac.domain.AssignmentStatus;
@@ -210,6 +213,50 @@ public class RbacService implements RbacApi {
                         new RoleRevokedPayload(userRole.userId(), role.code(), null, now)));
             }
             return expired.size();
+        });
+    }
+
+    @Override
+    public int expirePendingRequests(Duration ttl) {
+        var now = clock.instant();
+        return unitOfWork.execute(() -> repository.expirePendingRequests(now.minus(ttl), now));
+    }
+
+    @Override
+    public List<RecertificationDueView> recertificationDue(String tenantCode, Duration every, int limit) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        return repository.findRecertificationDue(tenant.id(), clock.instant().minus(every), limit).stream()
+                .map(r -> new RecertificationDueView(r.userId(), roles.findById(r.roleId()).orElseThrow().code(),
+                        r.scope(), r.reviewedAt(), r.reviewedAt().plus(every)))
+                .toList();
+    }
+
+    @Override
+    public int remindRecertification(String tenantCode, Duration every, int limit) {
+        List<RecertificationDueView> due = recertificationDue(tenantCode, every, limit);
+        unitOfWork.run(() -> due.forEach(d -> outbox.append(OutboxPort.OutboxMessage.of("UserRole",
+                d.userId().toString(), Topics.ROLE_RECERTIFICATION_DUE, "RoleRecertificationDue",
+                new RoleRecertificationDuePayload(d.userId(), d.roleCode(), d.lastReviewedAt(), d.dueAt())))));
+        return due.size();
+    }
+
+    @Override
+    public void recertify(String tenantCode, UUID userId, String roleCode, UUID recertifiedBy) {
+        if (userId.equals(recertifiedBy)) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Không tự rà soát quyền của chính mình");
+        }
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        Role role = roles.findByCode(tenant.id(), roleCode)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+        unitOfWork.run(() -> {
+            UserRole userRole = repository.find(userId, role.id())
+                    .filter(r -> r.status() == AssignmentStatus.ACTIVE)
+                    .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+            var now = clock.instant();
+            userRole.recertify(now);
+            repository.save(userRole);
+            outbox.append(OutboxPort.OutboxMessage.of("UserRole", userId.toString(), Topics.ROLE_RECERTIFIED,
+                    "RoleRecertified", new RoleRecertifiedPayload(userId, role.code(), recertifiedBy, now)));
         });
     }
 

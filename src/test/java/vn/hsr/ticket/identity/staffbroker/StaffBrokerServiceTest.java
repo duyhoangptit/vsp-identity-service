@@ -87,6 +87,12 @@ class StaffBrokerServiceTest {
             public Optional<IdpConfigView> partnerIdpConfig(String t, String c) {
                 return Optional.empty();
             }
+
+            public List<vn.hsr.ticket.identity.federation.api.FederatedLinkView> listLinks(String t, String p) {
+                return links.entrySet().stream().map(e -> new vn.hsr.ticket.identity.federation.api.FederatedLinkView(
+                        e.getValue(), e.getKey().substring(0, e.getKey().indexOf('|')),
+                        e.getKey().substring(e.getKey().indexOf('|') + 1))).toList();
+            }
         };
         OidcClientPort oidc = new OidcClientPort() {
             public String authorizationUrl(IdpConfigView idp, String redirectUri, String state, String nonce, String ch,

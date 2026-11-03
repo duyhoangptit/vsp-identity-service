@@ -2,12 +2,14 @@ package vn.hsr.ticket.identity.federation.infrastructure.persistence;
 
 import java.sql.Array;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
+import vn.hsr.ticket.identity.federation.api.FederatedLinkView;
 import vn.hsr.ticket.identity.federation.api.IdpConfigView;
 import vn.hsr.ticket.identity.federation.domain.FederationRepository;
 
@@ -72,6 +74,16 @@ public class JdbcFederationRepository implements FederationRepository {
                 UPDATE identity.federated_identity SET last_login_at = now()
                 WHERE tenant_id = :t AND provider_code = :p AND issuer = :i AND provider_subject = :s
                 """).param("t", tenantId).param("p", providerCode).param("i", issuer).param("s", subject).update();
+    }
+
+    @Override
+    public List<FederatedLinkView> listLinks(int tenantId, String providerCode) {
+        return jdbc.sql("""
+                SELECT user_id, issuer, provider_subject FROM identity.federated_identity
+                WHERE tenant_id = :t AND provider_code = :p ORDER BY user_id
+                """).param("t", tenantId).param("p", providerCode)
+                .query((rs, n) -> new FederatedLinkView(rs.getObject("user_id", UUID.class), rs.getString("issuer"),
+                        rs.getString("provider_subject"))).list();
     }
 
     @Override

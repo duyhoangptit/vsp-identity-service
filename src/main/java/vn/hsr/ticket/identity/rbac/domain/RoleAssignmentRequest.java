@@ -50,6 +50,13 @@ public final class RoleAssignmentRequest {
         decidedAt = now;
     }
 
+    /** Quá hạn chờ duyệt (job {@code identity_expire_role_request}): không duyệt được nữa, phải gán lại. */
+    public void expire(Instant now) {
+        ensurePending();
+        status = Status.EXPIRED;
+        decidedAt = now;
+    }
+
     private void ensurePending() {
         if (status != Status.PENDING) {
             throw new DomainException(IdentityError.VALIDATION_FAILED, "Yêu cầu đã được xử lý");

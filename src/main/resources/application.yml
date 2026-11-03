@@ -117,3 +117,32 @@ identity:
     authz-context-callers: ${IDENTITY_INTERNAL_AUTHZ_CONTEXT_CALLERS:}
   outbox:
     poll-ms: 500
+  # Job định kỳ (CLAUDE.md mục 3.4), chạy trong service. TODO(job-service): chuyển sang job-service (BC-19).
+  # Ngưỡng ở đây thay cho khối lifecycle của policy (policy engine chưa đọc khối này).
+  jobs:
+    zone: Asia/Ho_Chi_Minh
+    disable-inactive:            # identity_disable_inactive: nhân viên không đăng nhập quá hạn (BR-242)
+      cron: "0 30 2 * * *"
+      inactive-for: 90d
+      batch-size: 500
+    recertify-reminder:          # identity_recertify_reminder: vai trò nhạy cảm chưa rà soát (BR-242)
+      cron: "0 0 8 1 * *"
+      every: 180d
+      batch-size: 1000
+    expire-role-request:         # identity_expire_role_request: yêu cầu gán vai trò chờ duyệt quá hạn
+      check-ms: 3600000
+      ttl: 7d
+    session-purge:               # identity_session_purge: xoá phiên hết hạn, ẩn danh IP/user agent (02-DB §15)
+      cron: "0 0 3 * * *"
+      retention: 90d
+      anonymize-after: 365d
+      batch-size: 5000
+      max-batches: 200
+  sso:
+    reconcile:                   # identity_staff_reconcile: vô hiệu nhân viên authentik đã khoá hoặc xoá
+      enabled: ${IDENTITY_SSO_RECONCILE_ENABLED:false}
+      cron: "0 0 1 * * *"
+      api-url: ${AUTHENTIK_API_URL:}                   # trống: lấy scheme + host của idp_config.issuer_url
+      api-token: ${IDENTITY_AUTHENTIK_API_TOKEN:}      # TODO(vault). Token chỉ cần quyền xem người dùng
+      subject-field: uid         # trường người dùng khớp claim sub (Subject mode của provider): uid | uuid | username | email
+      max-disable-per-run: 20    # vượt thì dừng, không vô hiệu ai (nghi cấu hình sai)
