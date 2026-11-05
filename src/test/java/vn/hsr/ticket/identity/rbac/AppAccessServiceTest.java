@@ -249,6 +249,23 @@ class AppAccessServiceTest {
     }
 
     @Test
+    void role_mang_permission_identity_chi_cap_qua_quyen_toan_cuc() {
+        // Dữ liệu lệch (DB đã chặn): role gắn app notification nhưng mang permission identity.*.
+        Role leaked = new Role(9, 1, "NOTIFICATION_LEAKED", false, List.of(),
+                Set.of("notification.message.view", "identity.user.manage"), "notification");
+        roleById.put(leaked.id(), leaked);
+        appAccessManager(List.of("notification", "*"));
+
+        fails(grant("NOTIFICATION_LEAKED"), IdentityError.FORBIDDEN);
+        fails(approve("NOTIFICATION_LEAKED"), IdentityError.FORBIDDEN);
+        fails(() -> appAccess.requireForRole(caller, TENANT, "NOTIFICATION_LEAKED", target, Action.REVOKE),
+                IdentityError.FORBIDDEN);
+
+        give(caller, USER_ADMIN, Map.of());
+        ok(grant("NOTIFICATION_LEAKED"));
+    }
+
+    @Test
     void app_access_khong_tu_cap_cho_minh() {
         appAccessManager(List.of("notification"));
 
@@ -419,6 +436,21 @@ class AppAccessServiceTest {
         UUID own = pendingRequest(caller, NOTIFICATION_ADMIN);
 
         fails(() -> appAccess.requireForRequest(caller, own, Action.APPROVE), IdentityError.FORBIDDEN);
+    }
+
+    @Test
+    void nguoi_yeu_cau_khong_tu_duyet_yeu_cau_minh_tao() {
+        UUID own = UUID.randomUUID();
+        requests.put(own, new RoleAssignmentRequest(own, target, NOTIFICATION_ADMIN.id(), caller, Map.of(),
+                Instant.EPOCH));
+
+        // Bốn mắt: cả đường APP_* lẫn GLOBAL, kiểm ngay ở bước phân quyền.
+        appAccessManager(List.of("notification"));
+        fails(() -> appAccess.requireForRequest(caller, own, Action.APPROVE), IdentityError.FORBIDDEN);
+        give(caller, ROLE_APPROVER, Map.of());
+        fails(() -> appAccess.requireForRequest(caller, own, Action.APPROVE), IdentityError.FORBIDDEN);
+        // Tự rút (từ chối) yêu cầu của mình thì được.
+        ok(() -> appAccess.requireForRequest(caller, own, Action.REJECT));
     }
 
     @Test

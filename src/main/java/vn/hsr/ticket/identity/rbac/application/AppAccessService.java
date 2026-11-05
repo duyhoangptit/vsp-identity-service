@@ -62,6 +62,10 @@ public class AppAccessService implements AppAccessApi {
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
         // Duyệt yêu cầu là cấp mới: app tắt thì không duyệt được; từ chối thì được.
         require(caller, role, request.userId(), action, action == Action.APPROVE);
+        // Bốn mắt (mọi đường): người tạo yêu cầu không tự duyệt; RoleAssignmentRequest.approve cũng chặn.
+        if (action == Action.APPROVE && caller.equals(request.requestedBy())) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Người duyệt phải khác người yêu cầu");
+        }
     }
 
     @Override
@@ -90,7 +94,7 @@ public class AppAccessService implements AppAccessApi {
         String app = role.application();
         Grants grants = grantsOf(caller, action);
         if (!grants.global()) {
-            boolean inScope = !IDENTITY_APP.equals(app)
+            boolean inScope = !identityRole(role)
                     && (grants.scoped().contains(ALL) || grants.scoped().contains(app));
             if (!inScope) {
                 throw new DomainException(IdentityError.FORBIDDEN, "Không có quyền trên ứng dụng của vai trò");
@@ -103,6 +107,15 @@ public class AppAccessService implements AppAccessApi {
         if (newGrant && !applications.findByCode(app).map(Application::active).orElse(false)) {
             throw new DomainException(IdentityError.VALIDATION_FAILED, "Ứng dụng của vai trò đang tắt");
         }
+    }
+
+    /**
+     * Vai trò của app identity, hoặc vai trò mang permission {@code identity.*} (phòng thủ thêm ngoài bất biến DB
+     * "role chỉ chứa permission cùng application"): chỉ cấp/duyệt/thu hồi qua đường GLOBAL.
+     */
+    private static boolean identityRole(Role role) {
+        return IDENTITY_APP.equals(role.application())
+                || role.permissions().stream().anyMatch(p -> p.startsWith(IDENTITY_APP + "."));
     }
 
     /**

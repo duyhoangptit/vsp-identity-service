@@ -8,11 +8,14 @@ public interface RbacApi {
 
     /**
      * Gán vai trò. Vai trò thường có hiệu lực ngay; vai trò nhạy cảm tạo yêu cầu chờ duyệt bốn mắt.
-     * Ném SCOPE_REQUIRED khi thiếu khoá phạm vi bắt buộc.
+     * Ném SCOPE_REQUIRED khi thiếu khoá phạm vi bắt buộc; VALIDATION_FAILED khi application của vai trò không ACTIVE.
      */
     AssignmentOutcome assign(AssignRoleCommand command);
 
-    /** Duyệt yêu cầu. Người duyệt phải khác người yêu cầu và người được gán. */
+    /**
+     * Duyệt yêu cầu. Người duyệt phải khác người yêu cầu và người được gán; application của vai trò không ACTIVE thì
+     * VALIDATION_FAILED (yêu cầu vẫn PENDING, từ chối được).
+     */
     void approve(UUID requestId, UUID approverId);
 
     /** Từ chối yêu cầu đang chờ. Không áp quy tắc bốn mắt: ai có quyền duyệt cũng được từ chối. */
@@ -23,7 +26,8 @@ public interface RbacApi {
     /**
      * Đồng bộ vai trò tự cấp theo group SSO: cấp vai trò {@code entitledRoleCodes} còn thiếu (nguồn SSO_GROUP, chỉ
      * vai trò không nhạy cảm và không cần phạm vi) và thu hồi vai trò SSO_GROUP không còn được group cấp. Vai trò admin
-     * gán tay không bị đụng tới. Danh sách rỗng thu hồi mọi vai trò SSO_GROUP.
+     * gán tay không bị đụng tới. Danh sách rỗng thu hồi mọi vai trò SSO_GROUP. Vai trò của application không ACTIVE
+     * không được cấp mới (vai trò SSO_GROUP đã có vẫn giữ tới khi group thôi cấp).
      */
     void syncGroupRoles(String tenantCode, UUID userId, Set<String> entitledRoleCodes);
 

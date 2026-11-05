@@ -81,6 +81,10 @@ class ApplicationMigrationIntegrationTest {
         for (String role : TICKET_ROLES) {
             assertThat(appOfRole(role)).as(role).isEqualTo("ticket");
         }
+        assertThat(jdbc.sql("""
+                SELECT r.role_code FROM identity.role r JOIN identity.application a ON a.id = r.application_id
+                WHERE a.app_code = 'ticket'""").query(String.class).list())
+                .containsExactlyInAnyOrderElementsOf(TICKET_ROLES);
         assertThat(jdbc.sql("SELECT count(*) FROM identity.application").query(Integer.class).single())
                 .isEqualTo(4);
     }
@@ -108,6 +112,46 @@ class ApplicationMigrationIntegrationTest {
         assertThatThrownBy(() -> jdbc.sql("INSERT INTO identity.permission (permission_code, description_vi, "
                 + "application_id) VALUES ('foo.bar', 'x', :a)").param("a", identity).update())
                 .hasMessageContaining("ck_permission_permission_code");
+    }
+
+    @Test
+    void khong_co_role_permission_khac_application() {
+        int mismatch = jdbc.sql("""
+                SELECT count(*) FROM identity.role_permission rp
+                JOIN identity.role r ON r.id = rp.role_id
+                JOIN identity.permission p ON p.id = rp.permission_id
+                WHERE r.application_id <> p.application_id""").query(Integer.class).single();
+        assertThat(mismatch).isZero();
+    }
+
+    @Test
+    void doi_application_cua_role_co_permission_khac_app_bi_tu_choi() {
+        int notification = appId("notification");
+        assertThatThrownBy(() -> jdbc.sql("UPDATE identity.role SET application_id = :a WHERE role_code = 'COUNTER_AGENT'")
+                .param("a", notification).update())
+                .satisfies(e -> assertThat(constraintOf(e)).isEqualTo("ck_role_permission_same_application"));
+        assertThat(appOfRole("COUNTER_AGENT")).isEqualTo("ticket");
+    }
+
+    @Test
+    void doi_application_cua_permission_dang_gan_role_khac_app_bi_tu_choi() {
+        int notification = appId("notification");
+        // Đổi cả mã cho khớp tiền tố app mới để chỉ còn bất biến role_permission chặn.
+        assertThatThrownBy(() -> jdbc.sql("""
+                UPDATE identity.permission SET application_id = :a, permission_code = 'notification.booking.view'
+                WHERE permission_code = 'ticket.booking.view'""").param("a", notification).update())
+                .satisfies(e -> assertThat(constraintOf(e)).isEqualTo("ck_role_permission_same_application"));
+        assertThat(permissionsOf("COUNTER_AGENT")).contains("ticket.booking.view");
+    }
+
+    /** Tên ràng buộc PG trả về (trigger RAISE ... CONSTRAINT = ...). */
+    private static String constraintOf(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof org.postgresql.util.PSQLException p && p.getServerErrorMessage() != null) {
+                return p.getServerErrorMessage().getConstraint();
+            }
+        }
+        return null;
     }
 
     private static Set<String> notif(String... suffixes) {

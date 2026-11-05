@@ -87,6 +87,7 @@ public class RbacService implements RbacApi {
         // Chỉ gán cho tài khoản cùng realm với vai trò; tài khoản lạ trả 404 thay vì lỗi khoá ngoại.
         accounts.findById(command.userId()).filter(a -> a.tenantId() == tenant.id())
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND, "Không tìm thấy người dùng"));
+        requireActiveApplication(role);
         Map<String, Object> scope = command.scope() == null ? Map.of() : command.scope();
         for (String key : role.requiredScopeKeys()) {
             if (!scope.containsKey(key)) {
@@ -113,9 +114,10 @@ public class RbacService implements RbacApi {
         unitOfWork.run(() -> {
             RoleAssignmentRequest request = repository.findRequest(requestId)
                     .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+            Role role = roleById(request);
+            requireActiveApplication(role);
             request.approve(approverId, clock.instant());
             repository.save(request);
-            Role role = roleById(request);
             if (role.sensitive() && !hasMfaSession(request.userId())) {
                 UserRole pending = new UserRole(request.userId(), role.id(), request.scope(),
                         AssignmentStatus.PENDING_APPROVAL, null, approverId, GrantSource.ADMIN, null);
@@ -301,6 +303,17 @@ public class RbacService implements RbacApi {
         }
     }
 
+    /** Application của vai trò {@code DISABLED} (hoặc không có) thì không cấp mới: {@code VALIDATION_FAILED}. */
+    private void requireActiveApplication(Role role) {
+        if (!applicationActive(role)) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED, "Ứng dụng của vai trò đang tắt");
+        }
+    }
+
+    private boolean applicationActive(Role role) {
+        return applications.findByCode(role.application()).map(Application::active).orElse(false);
+    }
+
     /** Có phiên còn hiệu lực đã xác thực MFA (nhân viên: mọi phiên SSO đều bắt buộc {@code amr=mfa}). */
     private boolean hasMfaSession(UUID userId) {
         return sessions.listActive(userId).stream().anyMatch(s -> s.authMethods().contains("mfa"));
@@ -321,7 +334,8 @@ public class RbacService implements RbacApi {
                     continue;
                 }
                 entitled.add(role.id());
-                if (!active.containsKey(role.id())) {
+                // App tắt: không cấp mới; vai trò group đã cấp vẫn giữ tới khi group thôi cấp.
+                if (!active.containsKey(role.id()) && applicationActive(role)) {
                     activate(userId, role, Map.of(), null, GrantSource.SSO_GROUP);
                 }
             }

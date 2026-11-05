@@ -16,6 +16,8 @@ import vn.hsr.ticket.identity.mfa.domain.OtpChannels;
 import vn.hsr.ticket.identity.mfa.domain.OtpPolicy;
 import vn.hsr.ticket.identity.policy.application.PolicyQueryService;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
+import vn.hsr.ticket.identity.rbac.application.AppAccessService;
+import vn.hsr.ticket.identity.rbac.application.RbacService;
 import vn.hsr.ticket.identity.session.application.SessionService;
 import vn.hsr.ticket.identity.session.domain.SessionPolicy;
 import vn.hsr.ticket.identity.token.application.TokenService;
@@ -49,6 +51,9 @@ public final class Wiring {
     public final Fakes.MemoryDeviceRepository deviceRepository = new Fakes.MemoryDeviceRepository();
     public final Fakes.MemoryDeviceChallenges deviceChallenges = new Fakes.MemoryDeviceChallenges(clock);
     public final Fakes.MemoryTenantPolicyRepository policyRepository = new Fakes.MemoryTenantPolicyRepository();
+    public final Fakes.MemoryRoleRepository roleRepository = new Fakes.MemoryRoleRepository();
+    public final Fakes.MemoryRbacRepository rbacRepository = new Fakes.MemoryRbacRepository(roleRepository);
+    public final Fakes.MemoryApplicationRepository applicationRepository = new Fakes.MemoryApplicationRepository();
     public final TenantQueryService tenants;
     public final PolicyQueryService policies;
     public final CredentialService credentials;
@@ -61,6 +66,9 @@ public final class Wiring {
     public final AuthService auth;
     public final DeviceService deviceService;
     public final DeviceKeyAuthService deviceKeyAuth;
+    /** Vai trò lấy từ {@link #roleRepository} (trống, test tự thêm). */
+    public final RbacService rbac;
+    public final AppAccessService appAccess;
 
     public Wiring() {
         this(true);
@@ -91,5 +99,8 @@ public final class Wiring {
                 uow, clock);
         deviceKeyAuth = new DeviceKeyAuthService(deviceService, accounts, sessions, tokens, tenants, devices, limiter,
                 outbox, uow, clock);
+        rbac = new RbacService(roleRepository, rbacRepository, applicationRepository, tenants, sessions, accounts,
+                outbox, uow, clock);
+        appAccess = new AppAccessService(roleRepository, rbacRepository, applicationRepository, tenants);
     }
 }

@@ -42,6 +42,14 @@ import vn.hsr.ticket.identity.mfa.domain.OtpRecord;
 import vn.hsr.ticket.identity.mfa.domain.OtpSenderPort;
 import vn.hsr.ticket.identity.mfa.domain.OtpStorePort;
 import vn.hsr.ticket.identity.policy.domain.RealmType;
+import vn.hsr.ticket.identity.rbac.domain.Application;
+import vn.hsr.ticket.identity.rbac.domain.ApplicationRepository;
+import vn.hsr.ticket.identity.rbac.domain.AssignmentStatus;
+import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
+import vn.hsr.ticket.identity.rbac.domain.Role;
+import vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest;
+import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
+import vn.hsr.ticket.identity.rbac.domain.UserRole;
 import vn.hsr.ticket.identity.policy.api.TenantPolicy;
 import vn.hsr.ticket.identity.policy.domain.StoredPolicy;
 import vn.hsr.ticket.identity.policy.domain.Tenant;
@@ -1044,6 +1052,133 @@ public final class Fakes {
                             || (code != null && code.equals(r.employeeCode())))
                     .sorted(java.util.Comparator.comparing(StaffProfile::displayNameSearch)
                             .thenComparing(StaffProfile::userId));
+        }
+    }
+
+    /** Vai trò theo tenant; mặc định trống, test thêm bằng {@link #add}. */
+    public static final class MemoryRoleRepository implements RoleRepository {
+        private final Map<Integer, Role> byId = new HashMap<>();
+
+        public MemoryRoleRepository add(Role role) {
+            byId.put(role.id(), role);
+            return this;
+        }
+
+        @Override
+        public Optional<Role> findByCode(int tenantId, String roleCode) {
+            return byId.values().stream().filter(r -> r.tenantId() == tenantId && r.code().equals(roleCode))
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<Role> findById(int roleId) {
+            return Optional.ofNullable(byId.get(roleId));
+        }
+
+        @Override
+        public List<Role> findAllByTenant(int tenantId) {
+            return byId.values().stream().filter(r -> r.tenantId() == tenantId).toList();
+        }
+    }
+
+    /** Application như seed migration (identity, ticket, notification, file), đổi trạng thái bằng {@link #put}. */
+    public static final class MemoryApplicationRepository implements ApplicationRepository {
+        private final Map<String, Application> byCode = new java.util.LinkedHashMap<>();
+
+        public MemoryApplicationRepository() {
+            put(new Application(1, "identity", "Identity Service", true));
+            put(new Application(2, "ticket", "Ticket Platform", true));
+            put(new Application(3, "notification", "Notification Hub", true));
+            put(new Application(4, "file", "File Storage", true));
+        }
+
+        public void put(Application application) {
+            byCode.put(application.code(), application);
+        }
+
+        @Override
+        public Optional<Application> findByCode(String code) {
+            return Optional.ofNullable(byCode.get(code));
+        }
+
+        @Override
+        public List<Application> findAll() {
+            return List.copyOf(byCode.values());
+        }
+    }
+
+    /** Gán vai trò và yêu cầu gán; {@code findActiveByUser} chỉ trả dòng ACTIVE như câu SQL thật. */
+    public static final class MemoryRbacRepository implements RbacRepository {
+        public final List<UserRole> userRoles = new ArrayList<>();
+        public final Map<UUID, RoleAssignmentRequest> requests = new java.util.LinkedHashMap<>();
+        private final MemoryRoleRepository roles;
+
+        public MemoryRbacRepository(MemoryRoleRepository roles) {
+            this.roles = roles;
+        }
+
+        @Override
+        public UserRole save(UserRole userRole) {
+            userRoles.removeIf(r -> r.userId().equals(userRole.userId()) && r.roleId() == userRole.roleId());
+            userRoles.add(userRole);
+            return userRole;
+        }
+
+        @Override
+        public Optional<UserRole> find(UUID userId, int roleId) {
+            return userRoles.stream().filter(r -> r.userId().equals(userId) && r.roleId() == roleId).findFirst();
+        }
+
+        @Override
+        public List<UserRole> findActiveByUser(UUID userId) {
+            return userRoles.stream().filter(r -> r.userId().equals(userId) && r.status() == AssignmentStatus.ACTIVE)
+                    .toList();
+        }
+
+        @Override
+        public List<UserRole> findByUserAndStatus(UUID userId, AssignmentStatus status) {
+            return userRoles.stream().filter(r -> r.userId().equals(userId) && r.status() == status).toList();
+        }
+
+        @Override
+        public List<UserRole> findByStatusBefore(AssignmentStatus status, Instant cutoff) {
+            return userRoles.stream().filter(r -> r.status() == status && r.grantedAt().isBefore(cutoff)).toList();
+        }
+
+        @Override
+        public RoleAssignmentRequest save(RoleAssignmentRequest request) {
+            requests.put(request.id(), request);
+            return request;
+        }
+
+        @Override
+        public Optional<RoleAssignmentRequest> findRequest(UUID requestId) {
+            return Optional.ofNullable(requests.get(requestId));
+        }
+
+        @Override
+        public List<RoleAssignmentRequest> findPendingRequests(int tenantId) {
+            return requests.values().stream().filter(q -> q.status() == RoleAssignmentRequest.Status.PENDING)
+                    .filter(q -> roles.findById(q.roleId()).map(r -> r.tenantId() == tenantId).orElse(false))
+                    .toList();
+        }
+
+        @Override
+        public int expirePendingRequests(Instant cutoff, Instant now) {
+            List<RoleAssignmentRequest> expired = requests.values().stream()
+                    .filter(q -> q.status() == RoleAssignmentRequest.Status.PENDING && q.createdAt().isBefore(cutoff))
+                    .toList();
+            expired.forEach(q -> q.expire(now));
+            return expired.size();
+        }
+
+        @Override
+        public List<UserRole> findRecertificationDue(int tenantId, Instant cutoff, int limit) {
+            return userRoles.stream()
+                    .filter(r -> r.status() == AssignmentStatus.ACTIVE && r.reviewedAt().isBefore(cutoff))
+                    .filter(r -> roles.findById(r.roleId()).map(x -> x.sensitive() && x.tenantId() == tenantId)
+                            .orElse(false))
+                    .sorted(java.util.Comparator.comparing(UserRole::reviewedAt)).limit(limit).toList();
         }
     }
 }

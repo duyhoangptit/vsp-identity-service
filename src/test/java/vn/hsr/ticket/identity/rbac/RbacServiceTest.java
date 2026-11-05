@@ -33,18 +33,23 @@ import vn.hsr.ticket.identity.support.Wiring;
 
 class RbacServiceTest {
 
-    private static final Role COUNTER = new Role(1, 1, "COUNTER", false, List.of("branchId"), Set.of("ticket.sell"), "ticket");
+    private static final Role COUNTER = new Role(1, 1, "COUNTER", false, List.of("branchId"), Set.of("ticket.booking.sell_counter"), "ticket");
     private static final Role ADMIN = new Role(2, 1, "SYSTEM_ADMIN", true, List.of(),
             Set.of("identity.user.manage", "identity.role.approve"), "identity");
 
     private final Wiring w = new Wiring();
-    private static final Role OPS_VIEWER = new Role(3, 1, "OPS_VIEWER", false, List.of(), Set.of("trip.view"), "ticket");
+    private static final Role OPS_VIEWER = new Role(3, 1, "OPS_VIEWER", false, List.of(), Set.of("ticket.trip.view"), "ticket");
     private static final Role REPORT_VIEWER = new Role(4, 1, "REPORT_VIEWER", false, List.of(),
-            Set.of("report.sales.view"), "ticket");
+            Set.of("ticket.sales_report.view"), "ticket");
     private static final Role APP_ACCESS_MANAGER = new Role(5, 1, "APP_ACCESS_MANAGER", true, List.of("applications"),
             Set.of("identity.app_access.grant", "identity.app_access.approve"), "identity");
+    /** Hai vai trò của app {@code file} (đang DISABLED trong fixture). */
+    private static final Role FILE_VIEWER = new Role(6, 1, "FILE_VIEWER", false, List.of(), Set.of("file.object.view"),
+            "file");
+    private static final Role FILE_ADMIN = new Role(7, 1, "FILE_ADMIN", true, List.of(), Set.of("file.object.manage"),
+            "file");
     private final Map<Integer, Role> roleById = Map.of(1, COUNTER, 2, ADMIN, 3, OPS_VIEWER, 4, REPORT_VIEWER,
-            5, APP_ACCESS_MANAGER);
+            5, APP_ACCESS_MANAGER, 6, FILE_VIEWER, 7, FILE_ADMIN);
     private final Map<UUID, RoleAssignmentRequest> requests = new HashMap<>();
     private final List<UserRole> userRoles = new ArrayList<>();
     private final RbacService rbac;
@@ -153,7 +158,7 @@ class RbacServiceTest {
         var outcome = rbac.assign(new AssignRoleCommand("CUSTOMER", user, "COUNTER", Map.of("branchId", "HNI"), admin1));
 
         assertThat(outcome.active()).isTrue();
-        assertThat(rbac.permissionsOf(user)).containsExactly("ticket.sell");
+        assertThat(rbac.permissionsOf(user)).containsExactly("ticket.booking.sell_counter");
     }
 
     @Test
@@ -201,7 +206,7 @@ class RbacServiceTest {
     @Test
     void ma_tran_vai_tro_liet_ke_quyen() {
         assertThat(rbac.listRoles("CUSTOMER")).extracting(r -> r.code()).containsExactlyInAnyOrder("COUNTER", "SYSTEM_ADMIN",
-                "OPS_VIEWER", "REPORT_VIEWER", "APP_ACCESS_MANAGER");
+                "OPS_VIEWER", "REPORT_VIEWER", "APP_ACCESS_MANAGER", "FILE_VIEWER", "FILE_ADMIN");
     }
 
     @Test
@@ -217,10 +222,10 @@ class RbacServiceTest {
         assertThat(context.roles()).singleElement().satisfies(g -> {
             assertThat(g.roleCode()).isEqualTo("COUNTER");
             assertThat(g.application()).isEqualTo("ticket");
-            assertThat(g.permissions()).containsExactly("ticket.sell");
+            assertThat(g.permissions()).containsExactly("ticket.booking.sell_counter");
             assertThat(g.scope()).containsEntry("branchId", List.of("DNG", "HNI"));
         });
-        assertThat(context.permissions()).containsExactly("ticket.sell");
+        assertThat(context.permissions()).containsExactly("ticket.booking.sell_counter");
         assertThat(context.attrs()).containsEntry("branchId", List.of("DNG", "HNI"));
     }
 
@@ -442,7 +447,7 @@ class RbacServiceTest {
 
         rbac.assign(new AssignRoleCommand("CUSTOMER", user, "OPS_VIEWER", Map.of(), admin1));
 
-        assertThat(rbac.permissionsOf(user)).containsExactly("trip.view");
+        assertThat(rbac.permissionsOf(user)).containsExactly("ticket.trip.view");
     }
 
     // ---- phạm vi applications của APP_ACCESS_MANAGER
@@ -472,5 +477,63 @@ class RbacServiceTest {
         assertThat(rbac.applications()).extracting(ApplicationView::code)
                 .containsExactly("identity", "ticket", "notification");
         assertThat(rbac.applications().get(0).nameVi()).isEqualTo("Identity");
+    }
+
+    // ---- application DISABLED: không cấp mới ở mọi đường
+
+    @Test
+    void gan_role_cua_application_tat_bi_tu_choi() {
+        UUID user = user();
+
+        assertThatThrownBy(() -> rbac.assign(new AssignRoleCommand("CUSTOMER", user, "FILE_VIEWER", Map.of(), admin1)))
+                .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.VALIDATION_FAILED));
+        assertThatThrownBy(() -> rbac.assign(new AssignRoleCommand("CUSTOMER", user, "FILE_ADMIN", Map.of(), admin1)))
+                .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.VALIDATION_FAILED));
+
+        assertThat(userRoles).isEmpty();
+        assertThat(requests).isEmpty();
+        assertThat(w.outbox.count(Topics.ROLE_ASSIGNED)).isZero();
+    }
+
+    @Test
+    void duyet_role_cua_application_tat_bi_tu_choi() {
+        UUID user = user();
+        mfaSession(user);
+        // Yêu cầu tạo lúc app còn ACTIVE, app bị tắt trước khi duyệt.
+        var request = new RoleAssignmentRequest(UUID.randomUUID(), user, FILE_ADMIN.id(), admin1, Map.of(),
+                w.clock.instant());
+        requests.put(request.id(), request);
+
+        assertThatThrownBy(() -> rbac.approve(request.id(), admin2))
+                .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.VALIDATION_FAILED));
+
+        assertThat(userRoles).isEmpty();
+        assertThat(request.status()).isEqualTo(RoleAssignmentRequest.Status.PENDING);
+        // Từ chối vẫn được.
+        rbac.reject(request.id(), admin2);
+        assertThat(request.status()).isEqualTo(RoleAssignmentRequest.Status.REJECTED);
+    }
+
+    @Test
+    void dong_bo_group_bo_qua_role_cua_application_tat() {
+        UUID user = user();
+
+        rbac.syncGroupRoles("CUSTOMER", user, Set.of("FILE_VIEWER", "OPS_VIEWER"));
+
+        assertThat(rbac.activeRoleCodes(user)).containsExactly("OPS_VIEWER");
+        assertThat(w.outbox.count(Topics.ROLE_ASSIGNED)).isOne();
+
+        // Vai trò group cấp từ trước khi app bị tắt: group còn cấp thì giữ, group thôi cấp thì thu hồi như cũ.
+        UserRole existing = new UserRole(user, FILE_VIEWER.id(), Map.of(),
+                vn.hsr.ticket.identity.rbac.domain.AssignmentStatus.PENDING_APPROVAL, null, null,
+                vn.hsr.ticket.identity.rbac.domain.GrantSource.SSO_GROUP, null);
+        existing.activate(w.clock.instant());
+        userRoles.add(existing);
+        rbac.syncGroupRoles("CUSTOMER", user, Set.of("FILE_VIEWER", "OPS_VIEWER"));
+        assertThat(rbac.activeRoleCodes(user)).containsExactlyInAnyOrder("OPS_VIEWER", "FILE_VIEWER");
+        assertThat(w.outbox.count(Topics.ROLE_ASSIGNED)).isOne();
+
+        rbac.syncGroupRoles("CUSTOMER", user, Set.of("OPS_VIEWER"));
+        assertThat(rbac.activeRoleCodes(user)).containsExactly("OPS_VIEWER");
     }
 }

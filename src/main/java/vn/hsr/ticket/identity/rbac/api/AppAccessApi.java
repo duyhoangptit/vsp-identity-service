@@ -28,7 +28,8 @@ public interface AppAccessApi {
     /**
      * {@code action} là APPROVE hoặc REJECT trên role của yêu cầu (khác thì IllegalArgumentException); NOT_FOUND nếu
      * không có yêu cầu. APPROVE là cấp mới nên app {@code DISABLED} thì VALIDATION_FAILED (kiểm sau quyền) và không tự
-     * duyệt cho mình qua đường APP_*; REJECT không kiểm hai điều này.
+     * duyệt cho mình qua đường APP_*; REJECT không kiểm hai điều này. Người tạo yêu cầu không APPROVE được yêu cầu đó
+     * ở mọi đường (FORBIDDEN, bốn mắt); tự REJECT (rút) thì được.
      */
     void requireForRequest(UUID caller, UUID requestId, Action action);
 
