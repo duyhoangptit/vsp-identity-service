@@ -65,13 +65,13 @@ class NimbusAccessTokenIssuerTest {
     void token_nhan_vien_co_roles_perms_attrs_token_khach_thi_khong() throws Exception {
         Instant now = Instant.ofEpochSecond(1_800_000_100L);
         var staff = new vn.hsr.ticket.identity.token.domain.StaffClaims(List.of("COUNTER_AGENT"),
-                List.of("booking.sell.counter", "booking.view"), java.util.Map.of("branchIds", List.of("HNI")));
+                List.of("ticket.booking.sell_counter", "ticket.booking.view"), java.util.Map.of("branchIds", List.of("HNI")));
         var claims = SignedJWT.parse(issuer.issue("ticket-staff", new AccessClaims("https://id.test/t/ticket-staff",
                 userId, sessionId, "BO", "2", List.of("fed", "mfa"), now, now, now.plusSeconds(900), "jti-2", staff)))
                 .getJWTClaimsSet();
 
         assertThat(claims.getStringListClaim("roles")).containsExactly("COUNTER_AGENT");
-        assertThat(claims.getStringListClaim("perms")).containsExactly("booking.sell.counter", "booking.view");
+        assertThat(claims.getStringListClaim("perms")).containsExactly("ticket.booking.sell_counter", "ticket.booking.view");
         assertThat(claims.getJSONObjectClaim("attrs")).containsEntry("branchIds", List.of("HNI"));
 
         var customer = issue().getJWTClaimsSet();

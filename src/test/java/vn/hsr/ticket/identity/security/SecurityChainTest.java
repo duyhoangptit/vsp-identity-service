@@ -689,6 +689,17 @@ class SecurityChainTest {
         verify(broker).backchannelLogout("abc");
     }
 
+    @Test
+    void backchannel_logout_thieu_token_tra_401() throws Exception {
+        // Như token rỗng: bộ kiểm logout_token ném UNAUTHENTICATED, không phải 422 thiếu tham số.
+        doThrow(new vn.hsr.ticket.identity.shared.kernel.DomainException(
+                vn.hsr.ticket.identity.shared.kernel.IdentityError.UNAUTHENTICATED))
+                .when(broker).backchannelLogout(org.mockito.ArgumentMatchers.isNull());
+        mvc.perform(post("/backoffice/v1/auth/sso/backchannel-logout")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).content(""))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("IDN-4010"));
+    }
+
     // ---- /internal/v1/sessions/{sid}/revoke, /tokens/introspect, /users/{id}/authz-context (mTLS theo CN)
 
     @Test
@@ -756,14 +767,14 @@ class SecurityChainTest {
     void authz_context_cho_service_duoc_phep() throws Exception {
         when(rbac.authzContext(uid)).thenReturn(new vn.hsr.ticket.identity.rbac.api.AuthzContextView(uid,
                 List.of(new vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant("COUNTER_AGENT",
-                        java.util.Set.of("booking.view"), java.util.Map.of("branchIds", List.of("HNI")), "ticket")),
-                java.util.Set.of("booking.view"), java.util.Map.of("branchIds", List.of("HNI"))));
+                        java.util.Set.of("ticket.booking.view"), java.util.Map.of("branchIds", List.of("HNI")), "ticket")),
+                java.util.Set.of("ticket.booking.view"), java.util.Map.of("branchIds", List.of("HNI"))));
 
         mvc.perform(get("/internal/v1/users/" + uid + "/authz-context").with(clientCert("CN=booking")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.roles[0].roleCode").value("COUNTER_AGENT"))
                 .andExpect(jsonPath("$.roles[0].scope.branchIds[0]").value("HNI"))
-                .andExpect(jsonPath("$.permissions[0]").value("booking.view"))
+                .andExpect(jsonPath("$.permissions[0]").value("ticket.booking.view"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
                         .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
     }

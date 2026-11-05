@@ -34,7 +34,7 @@ class StaffTokenClaimsTest {
 
     @Test
     void token_nhan_vien_mang_vai_tro_quyen_va_pham_vi_hien_hanh() {
-        var claims = new StaffClaims(List.of("TICKET_OFFICE_MANAGER"), List.of("booking.view", "refund.request"),
+        var claims = new StaffClaims(List.of("TICKET_OFFICE_MANAGER"), List.of("ticket.booking.view", "ticket.refund.request"),
                 Map.of("branchIds", List.of("HNI")));
         w.staffClaims.byUser.put(staffUser, claims);
 
@@ -45,7 +45,7 @@ class StaffTokenClaimsTest {
 
     @Test
     void refresh_doc_lai_quyen_moi_nhat() {
-        w.staffClaims.byUser.put(staffUser, new StaffClaims(List.of("OPS_STAFF"), List.of("trip.view"), Map.of()));
+        w.staffClaims.byUser.put(staffUser, new StaffClaims(List.of("OPS_STAFF"), List.of("ticket.trip.view"), Map.of()));
         var pair = w.tokens.issue(open(2, staffUser), "2");
         // Vai trò bị thu hồi sau khi cấp token: lần refresh sau không còn quyền.
         w.staffClaims.byUser.put(staffUser, new StaffClaims(List.of(), List.of(), Map.of()));

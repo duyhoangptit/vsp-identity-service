@@ -61,10 +61,13 @@ public class StaffSsoController {
         return broker.exchange(body.code());
     }
 
-    /** Authentik gọi trực tiếp (không có token); an toàn nhờ chữ ký của logout_token. */
+    /**
+     * Authentik gọi trực tiếp (không có token); an toàn nhờ chữ ký của logout_token. Thiếu token đi chung đường 401
+     * với token rỗng (bộ kiểm logout_token từ chối), không phải 422 thiếu tham số.
+     */
     @PostMapping(value = "/backchannel-logout", consumes = "application/x-www-form-urlencoded")
     @ResponseStatus(HttpStatus.OK)
-    public void backchannelLogout(@RequestParam("logout_token") String logoutToken) {
+    public void backchannelLogout(@RequestParam(value = "logout_token", required = false) String logoutToken) {
         broker.backchannelLogout(logoutToken);
     }
 
