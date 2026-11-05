@@ -13,12 +13,21 @@ public interface AppAccessApi {
     String APP_GRANT = "identity.app_access.grant", APP_APPROVE = "identity.app_access.approve";
     String STAFF_VIEW = "identity.staff.view", SCOPE_KEY = "applications", ALL = "*";
 
-    enum Action { GRANT, APPROVE }
+    /**
+     * {@code GRANT}: gán vai trò (GLOBAL_GRANT hoặc APP_GRANT trong phạm vi); không tự cấp cho mình qua đường APP_*;
+     * app {@code DISABLED} thì VALIDATION_FAILED. {@code REVOKE}: thu hồi, cùng quyền và phạm vi như GRANT nhưng được
+     * tự thu hồi và không kiểm app tắt. {@code APPROVE}: duyệt/từ chối/rà soát (GLOBAL_APPROVE hoặc APP_APPROVE trong
+     * phạm vi); không tự duyệt cho mình qua đường APP_*.
+     */
+    enum Action { GRANT, APPROVE, REVOKE }
 
     /** Ném FORBIDDEN nếu caller không được làm action trên role (tenant, roleCode) cho targetUserId. */
     void requireForRole(UUID caller, String tenantCode, String roleCode, UUID targetUserId, Action action);
 
-    /** APPROVE trên role của yêu cầu; NOT_FOUND nếu không có yêu cầu. */
+    /**
+     * APPROVE trên role của yêu cầu; NOT_FOUND nếu không có yêu cầu. Duyệt là cấp mới nên app {@code DISABLED} thì
+     * VALIDATION_FAILED (kiểm sau quyền).
+     */
     void requireForRequest(UUID caller, UUID requestId);
 
     /** Mã application caller làm được action; có quyền GLOBAL thì gồm mọi app ACTIVE (kể cả identity). */

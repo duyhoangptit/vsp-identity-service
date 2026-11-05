@@ -48,7 +48,7 @@ public class AppAccessService implements AppAccessApi {
         TenantView tenant = tenants.requireByCode(tenantCode);
         Role role = roles.findByCode(tenant.id(), roleCode)
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND, "Không tìm thấy vai trò"));
-        require(caller, role, targetUserId, action);
+        require(caller, role, targetUserId, action, action == Action.GRANT);
     }
 
     @Override
@@ -57,7 +57,8 @@ public class AppAccessService implements AppAccessApi {
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
         Role role = roles.findById(request.roleId())
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
-        require(caller, role, request.userId(), Action.APPROVE);
+        // Duyệt yêu cầu là cấp mới: app tắt thì không duyệt được.
+        require(caller, role, request.userId(), Action.APPROVE, true);
     }
 
     @Override
@@ -79,7 +80,11 @@ public class AppAccessService implements AppAccessApi {
         return Set.copyOf(result);
     }
 
-    private void require(UUID caller, Role role, UUID targetUserId, Action action) {
+    /**
+     * @param newGrant thao tác tạo quyền mới (gán, duyệt yêu cầu): app {@code DISABLED} thì {@code VALIDATION_FAILED},
+     *                 kiểm sau quyền để người không có quyền không biết trạng thái app
+     */
+    private void require(UUID caller, Role role, UUID targetUserId, Action action, boolean newGrant) {
         String app = role.application();
         Grants grants = grantsOf(caller, action);
         if (!grants.global()) {
@@ -88,13 +93,12 @@ public class AppAccessService implements AppAccessApi {
             if (!inScope) {
                 throw new DomainException(IdentityError.FORBIDDEN, "Không có quyền trên ứng dụng của vai trò");
             }
-            // Đường app_access không được tự cấp/duyệt cho chính mình (spec 5.2).
-            if (caller.equals(targetUserId)) {
+            // Đường app_access không được tự cấp/duyệt cho chính mình; tự thu hồi thì được (spec 5.2).
+            if (action != Action.REVOKE && caller.equals(targetUserId)) {
                 throw new DomainException(IdentityError.FORBIDDEN, "Không tự cấp quyền cho chính mình");
             }
         }
-        if (action == Action.GRANT
-                && !applications.findByCode(app).map(Application::active).orElse(false)) {
+        if (newGrant && !applications.findByCode(app).map(Application::active).orElse(false)) {
             throw new DomainException(IdentityError.VALIDATION_FAILED, "Ứng dụng của vai trò đang tắt");
         }
     }
@@ -104,8 +108,9 @@ public class AppAccessService implements AppAccessApi {
      * các phạm vi {@code applications} của từng vai trò ACTIVE mang permission APP_*.
      */
     private Grants grantsOf(UUID caller, Action action) {
-        String global = action == Action.GRANT ? GLOBAL_GRANT : GLOBAL_APPROVE;
-        String scopedPermission = action == Action.GRANT ? APP_GRANT : APP_APPROVE;
+        boolean approve = action == Action.APPROVE;
+        String global = approve ? GLOBAL_APPROVE : GLOBAL_GRANT;
+        String scopedPermission = approve ? APP_APPROVE : APP_GRANT;
         boolean isGlobal = false;
         Set<String> scoped = new HashSet<>();
         for (UserRole userRole : repository.findActiveByUser(caller)) {

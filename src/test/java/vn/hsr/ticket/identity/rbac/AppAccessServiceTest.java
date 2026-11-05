@@ -325,4 +325,77 @@ class AppAccessServiceTest {
         fails(() -> appAccess.requireForRequest(caller, ticket), IdentityError.FORBIDDEN);
         fails(() -> appAccess.requireForRequest(caller, UUID.randomUUID()), IdentityError.NOT_FOUND);
     }
+
+    // ---- thu hồi (REVOKE)
+
+    private Executable revoke(UUID who, String roleCode, UUID targetUser) {
+        return () -> appAccess.requireForRole(who, TENANT, roleCode, targetUser, Action.REVOKE);
+    }
+
+    @Test
+    void app_access_tu_thu_hoi_role_cua_minh_duoc() {
+        appAccessManager(List.of("notification"));
+
+        ok(revoke(caller, "NOTIFICATION_SUPPORT", caller));
+        ok(revoke(caller, "NOTIFICATION_SUPPORT", target));
+        // Tự cấp vẫn bị chặn.
+        fails(() -> appAccess.requireForRole(caller, TENANT, "NOTIFICATION_SUPPORT", caller, Action.GRANT),
+                IdentityError.FORBIDDEN);
+    }
+
+    @Test
+    void thu_hoi_role_cua_application_tat_van_duoc() {
+        app(4, "file", false);
+        appAccessManager(List.of("file"));
+        ok(revoke(caller, "FILE_VIEWER", target));
+
+        UUID admin = UUID.randomUUID();
+        give(admin, USER_ADMIN, Map.of());
+        ok(revoke(admin, "FILE_VIEWER", target));
+    }
+
+    @Test
+    void app_access_thu_hoi_ngoai_pham_vi_bi_tu_choi() {
+        appAccessManager(List.of("notification"));
+
+        fails(revoke(caller, "COUNTER_AGENT", target), IdentityError.FORBIDDEN);
+        fails(revoke(caller, "USER_ADMIN", target), IdentityError.FORBIDDEN);
+        // Quyền duyệt không cho thu hồi.
+        UUID approver = UUID.randomUUID();
+        give(approver, ROLE_APPROVER, Map.of());
+        fails(revoke(approver, "NOTIFICATION_SUPPORT", target), IdentityError.FORBIDDEN);
+    }
+
+    private UUID pendingRequest(UUID user, Role role) {
+        UUID id = UUID.randomUUID();
+        requests.put(id, new RoleAssignmentRequest(id, user, role.id(), UUID.randomUUID(), Map.of(), Instant.EPOCH));
+        return id;
+    }
+
+    @Test
+    void duyet_yeu_cau_cua_application_tat_bi_tu_choi() {
+        app(4, "file", false);
+        UUID request = pendingRequest(target, FILE_VIEWER);
+
+        appAccessManager(List.of("file"));
+        fails(() -> appAccess.requireForRequest(caller, request), IdentityError.VALIDATION_FAILED);
+
+        UUID approver = UUID.randomUUID();
+        give(approver, ROLE_APPROVER, Map.of());
+        fails(() -> appAccess.requireForRequest(approver, request), IdentityError.VALIDATION_FAILED);
+
+        // Chưa có quyền thì vẫn FORBIDDEN trước (không lộ trạng thái app).
+        fails(() -> appAccess.requireForRequest(UUID.randomUUID(), request), IdentityError.FORBIDDEN);
+
+        // Rà soát (requireForRole APPROVE) không kiểm app tắt.
+        ok(approve("FILE_VIEWER"));
+    }
+
+    @Test
+    void app_access_khong_tu_duyet_yeu_cau_cho_minh() {
+        appAccessManager(List.of("notification"));
+        UUID own = pendingRequest(caller, NOTIFICATION_ADMIN);
+
+        fails(() -> appAccess.requireForRequest(caller, own), IdentityError.FORBIDDEN);
+    }
 }
