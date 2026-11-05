@@ -15,14 +15,16 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import vn.hsr.ticket.identity.rbac.api.AppAccessApi;
 import vn.hsr.ticket.identity.shared.infrastructure.security.AdminPermissionGuard;
 import vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi;
 import vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.ProvisionStaffCommand;
 import vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage;
 
 /**
- * Tìm kiếm và tạo trước nhân viên (CLAUDE.md mục 8.2). Cần permission {@code identity.user.manage} theo vai trò hiện
- * hành trong DB. Phản hồi có tên nhân viên đã giải mã nên không cache.
+ * Tìm kiếm và tạo trước nhân viên (CLAUDE.md mục 8.2), theo vai trò hiện hành trong DB: tìm cần
+ * {@code identity.user.manage} hoặc {@code identity.staff.view}, tạo cần {@code identity.user.manage}. Phản hồi có tên
+ * nhân viên đã giải mã nên không cache.
  */
 @RestController
 @RequestMapping("/api/v1/admin/users")
@@ -41,7 +43,7 @@ public class AdminStaffController {
                                             @RequestParam(value = "q", required = false) String q,
                                             @RequestParam(value = "page", defaultValue = "0") int page,
                                             @RequestParam(value = "size", defaultValue = "20") int size) {
-        guard.require(jwt, AdminPermissionGuard.USER_MANAGE);
+        guard.requireAny(jwt, AdminPermissionGuard.USER_MANAGE, AppAccessApi.STAFF_VIEW);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(directory.search(q, page, size));
     }
 

@@ -19,6 +19,7 @@ import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.policy.api.TenantView;
 import vn.hsr.ticket.identity.rbac.api.AppAccessApi;
 import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
+import vn.hsr.ticket.identity.rbac.api.ApplicationView;
 import vn.hsr.ticket.identity.rbac.api.AssignmentOutcome;
 import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
 import vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant;
@@ -142,6 +143,12 @@ public class RbacService implements RbacApi {
         return roles.findAllByTenant(tenant.id()).stream()
                 .map(r -> new RoleView(r.code(), r.sensitive(), r.requiredScopeKeys(), r.permissions(),
                         r.application())).toList();
+    }
+
+    @Override
+    public List<ApplicationView> applications() {
+        return applications.findAll().stream().filter(Application::active)
+                .map(a -> new ApplicationView(a.code(), a.nameVi())).toList();
     }
 
     @Override

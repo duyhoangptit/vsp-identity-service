@@ -3,8 +3,10 @@ package vn.hsr.ticket.identity.rbac.infrastructure.web;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -20,6 +22,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import vn.hsr.ticket.identity.rbac.api.AppAccessApi;
+import vn.hsr.ticket.identity.rbac.api.AppAccessApi.Action;
+import vn.hsr.ticket.identity.rbac.api.ApplicationView;
 import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
 import vn.hsr.ticket.identity.rbac.api.AssignmentOutcome;
 import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
@@ -27,24 +32,30 @@ import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.rbac.api.RecertificationDueView;
 import vn.hsr.ticket.identity.rbac.api.RoleView;
 import vn.hsr.ticket.identity.shared.infrastructure.security.AdminPermissionGuard;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 
 /**
  * Quản trị vai trò của realm nhân viên (CLAUDE.md mục 8.2). Quyền kiểm theo vai trò hiện hành của người gọi
- * ({@link AdminPermissionGuard}), không theo claim trong token.
+ * ({@link AdminPermissionGuard}), không theo claim trong token. Quyền {@code identity.user.manage}/{@code identity.role.approve}
+ * (GLOBAL) hoặc {@code identity.app_access.grant}/{@code identity.app_access.approve} (trong phạm vi application) qua
+ * cổng thô; phạm vi theo application của từng thao tác kiểm ở {@link AppAccessApi} (spec 5.2, 5.3).
  */
 @RestController
 @RequestMapping("/api/v1/admin")
 public class AdminRbacController {
 
     private final RbacApi rbac;
+    private final AppAccessApi appAccess;
     private final AdminPermissionGuard guard;
     private final String staffTenant;
     private final Duration recertifyEvery;
 
-    public AdminRbacController(RbacApi rbac, AdminPermissionGuard guard,
+    public AdminRbacController(RbacApi rbac, AppAccessApi appAccess, AdminPermissionGuard guard,
                                @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
                                @Value("${identity.jobs.recertify-reminder.every:180d}") Duration recertifyEvery) {
         this.rbac = rbac;
+        this.appAccess = appAccess;
         this.guard = guard;
         this.staffTenant = staffTenant;
         this.recertifyEvery = recertifyEvery;
@@ -53,7 +64,8 @@ public class AdminRbacController {
     @PutMapping("/users/{id}/roles")
     public AssignmentResponse assign(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                                      @Valid @RequestBody AssignBody body) {
-        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
+        UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_GRANT, AppAccessApi.APP_GRANT);
+        appAccess.requireForRole(caller, staffTenant, body.roleCode(), userId, Action.GRANT);
         AssignmentOutcome outcome = rbac.assign(
                 new AssignRoleCommand(staffTenant, userId, body.roleCode(), body.scope(), caller));
         return new AssignmentResponse(outcome.active(), outcome.pendingRequestId());
@@ -63,14 +75,30 @@ public class AdminRbacController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revoke(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                        @PathVariable("roleCode") String roleCode) {
-        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
+        UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_GRANT, AppAccessApi.APP_GRANT);
+        appAccess.requireForRole(caller, staffTenant, roleCode, userId, Action.REVOKE);
         rbac.revoke(staffTenant, userId, roleCode, caller);
     }
 
+    /** Application người gọi gán hoặc duyệt được vai trò (ACTIVE), theo mã. */
+    @GetMapping("/applications")
+    public List<ApplicationView> applications(@AuthenticationPrincipal Jwt jwt) {
+        UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_GRANT, AppAccessApi.APP_GRANT,
+                AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+        Set<String> managed = new HashSet<>(appAccess.applications(caller, Action.GRANT));
+        managed.addAll(appAccess.applications(caller, Action.APPROVE));
+        return rbac.applications().stream().filter(a -> managed.contains(a.code())).toList();
+    }
+
+    /** Vai trò của các application người gọi gán được; {@code app} lọc thêm theo một application. */
     @GetMapping("/role-matrix")
-    public List<RoleView> roleMatrix(@AuthenticationPrincipal Jwt jwt) {
-        guard.require(jwt, AdminPermissionGuard.USER_MANAGE);
-        return rbac.listRoles(staffTenant);
+    public List<RoleView> roleMatrix(@AuthenticationPrincipal Jwt jwt,
+                                     @RequestParam(value = "app", required = false) String app) {
+        UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_GRANT, AppAccessApi.APP_GRANT);
+        Set<String> grantable = appAccess.applications(caller, Action.GRANT);
+        return rbac.listRoles(staffTenant).stream()
+                .filter(r -> grantable.contains(r.application()) && (app == null || app.equals(r.application())))
+                .toList();
     }
 
     /** Mô phỏng "người này làm được X không" theo vai trò đang hiệu lực. */
@@ -84,31 +112,37 @@ public class AdminRbacController {
     @GetMapping("/role-assignments")
     public List<AssignmentRequestView> pending(@AuthenticationPrincipal Jwt jwt,
                                                @RequestParam(value = "status", defaultValue = "PENDING") String status) {
-        guard.require(jwt, AdminPermissionGuard.ROLE_APPROVE);
+        UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
         if (!"PENDING".equals(status)) {
-            throw new vn.hsr.ticket.identity.shared.kernel.DomainException(
-                    vn.hsr.ticket.identity.shared.kernel.IdentityError.VALIDATION_FAILED);
+            throw new DomainException(IdentityError.VALIDATION_FAILED);
         }
-        return rbac.pendingRequests(staffTenant);
+        Set<String> approvable = appAccess.applications(caller, Action.APPROVE);
+        return rbac.pendingRequests(staffTenant).stream().filter(q -> approvable.contains(q.application())).toList();
     }
 
     @PostMapping("/role-assignments/{id}/approve")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void approve(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID requestId) {
-        rbac.approve(requestId, guard.requireRecent(jwt, AdminPermissionGuard.ROLE_APPROVE));
+        UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+        appAccess.requireForRequest(caller, requestId);
+        rbac.approve(requestId, caller);
     }
 
     @PostMapping("/role-assignments/{id}/reject")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reject(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID requestId) {
-        rbac.reject(requestId, guard.requireRecent(jwt, AdminPermissionGuard.ROLE_APPROVE));
+        UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+        appAccess.requireForRequest(caller, requestId);
+        rbac.reject(requestId, caller);
     }
 
     /** Vai trò nhạy cảm quá hạn rà soát (BR-242), cũ nhất trước, tối đa 500 dòng. */
     @GetMapping("/role-recertifications")
     public List<RecertificationDueView> recertificationDue(@AuthenticationPrincipal Jwt jwt) {
-        guard.require(jwt, AdminPermissionGuard.ROLE_APPROVE);
-        return rbac.recertificationDue(staffTenant, recertifyEvery, 500);
+        UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+        Set<String> approvable = appAccess.applications(caller, Action.APPROVE);
+        return rbac.recertificationDue(staffTenant, recertifyEvery, 500).stream()
+                .filter(d -> approvable.contains(d.application())).toList();
     }
 
     /** Xác nhận vai trò vẫn cần thiết; không tự rà soát quyền của chính mình. */
@@ -116,7 +150,9 @@ public class AdminRbacController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void recertify(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                           @PathVariable("roleCode") String roleCode) {
-        rbac.recertify(staffTenant, userId, roleCode, guard.requireRecent(jwt, AdminPermissionGuard.ROLE_APPROVE));
+        UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+        appAccess.requireForRole(caller, staffTenant, roleCode, userId, Action.APPROVE);
+        rbac.recertify(staffTenant, userId, roleCode, caller);
     }
 
     public record AssignBody(@NotBlank String roleCode, Map<String, Object> scope) {

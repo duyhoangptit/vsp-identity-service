@@ -465,4 +465,11 @@ class RbacServiceTest {
                 Map.of("applications", List.of("*")), admin1)).active()).isFalse();
         assertThat(requests).hasSize(2);
     }
+
+    @Test
+    void danh_sach_application_chi_gom_app_dang_hoat_dong() {
+        assertThat(rbac.applications()).extracting(vn.hsr.ticket.identity.rbac.api.ApplicationView::code)
+                .containsExactly("identity", "ticket", "notification");
+        assertThat(rbac.applications().get(0).nameVi()).isEqualTo("Identity");
+    }
 }

@@ -2,6 +2,8 @@ package vn.hsr.ticket.identity.security;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,7 +42,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import vn.hsr.ticket.identity.shared.infrastructure.security.IdentitySecurityConfig;
 import vn.hsr.ticket.identity.account.api.AccountApi;
 import vn.hsr.ticket.identity.account.infrastructure.web.AdminAccountController;
+import vn.hsr.ticket.identity.rbac.api.AppAccessApi;
+import vn.hsr.ticket.identity.rbac.api.ApplicationView;
 import vn.hsr.ticket.identity.rbac.api.AssignmentOutcome;
+import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
+import vn.hsr.ticket.identity.rbac.api.RecertificationDueView;
+import vn.hsr.ticket.identity.rbac.api.RoleView;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.rbac.infrastructure.web.AdminRbacController;
 import vn.hsr.ticket.identity.account.api.ContactsView;
@@ -143,6 +152,8 @@ class SecurityChainTest {
     RateLimiterPort limiter;
     @MockitoBean
     RbacApi rbac;
+    @MockitoBean
+    AppAccessApi appAccess;
     @MockitoBean
     vn.hsr.ticket.identity.staffbroker.api.StaffBrokerApi broker;
     @MockitoBean
@@ -833,6 +844,166 @@ class SecurityChainTest {
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
         mvc.perform(delete("/api/v1/me/sessions/khong-phai-uuid").header("Authorization", bearer(valid())))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
+    }
+
+    // ---- quyền theo application (spec 5.2, 5.3)
+
+    @Test
+    void app_access_gan_vai_tro_goi_kiem_pham_vi() throws Exception {
+        grant(AppAccessApi.APP_GRANT);
+        UUID target = UUID.randomUUID();
+        when(rbac.assign(any())).thenReturn(new AssignmentOutcome(true, null));
+
+        mvc.perform(put("/api/v1/admin/users/" + target + "/roles").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"NOTIFICATION_EDITOR\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(true));
+        var order = inOrder(appAccess, rbac);
+        order.verify(appAccess).requireForRole(uid, "ticket-staff", "NOTIFICATION_EDITOR", target,
+                AppAccessApi.Action.GRANT);
+        order.verify(rbac).assign(any());
+    }
+
+    @Test
+    void app_access_ngoai_pham_vi_tra_403() throws Exception {
+        grant(AppAccessApi.APP_GRANT);
+        UUID target = UUID.randomUUID();
+        doThrow(new DomainException(IdentityError.FORBIDDEN)).when(appAccess)
+                .requireForRole(any(), any(), any(), any(), any());
+
+        mvc.perform(put("/api/v1/admin/users/" + target + "/roles").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"TICKET_ADMIN\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/roles/TICKET_ADMIN")
+                        .header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+        verify(rbac, never()).assign(any());
+        verify(rbac, never()).revoke(any(), any(), any(), any());
+    }
+
+    @Test
+    void app_access_thu_hoi_goi_kiem_revoke() throws Exception {
+        grant(AppAccessApi.APP_GRANT);
+        UUID target = UUID.randomUUID();
+
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/roles/NOTIFICATION_EDITOR")
+                .header("Authorization", bearer(valid()))).andExpect(status().isNoContent());
+        var order = inOrder(appAccess, rbac);
+        order.verify(appAccess).requireForRole(uid, "ticket-staff", "NOTIFICATION_EDITOR", target,
+                AppAccessApi.Action.REVOKE);
+        order.verify(rbac).revoke("ticket-staff", target, "NOTIFICATION_EDITOR", uid);
+        verify(appAccess, never()).requireForRole(any(), any(), any(), any(), eq(AppAccessApi.Action.GRANT));
+    }
+
+    @Test
+    void app_access_duyet_va_tu_choi_goi_kiem_yeu_cau() throws Exception {
+        grant(AppAccessApi.APP_APPROVE);
+        UUID approveId = UUID.randomUUID();
+        UUID rejectId = UUID.randomUUID();
+        doThrow(new DomainException(IdentityError.FORBIDDEN)).when(appAccess).requireForRequest(uid, rejectId);
+
+        mvc.perform(post("/api/v1/admin/role-assignments/" + approveId + "/approve")
+                .header("Authorization", bearer(valid()))).andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/admin/role-assignments/" + rejectId + "/reject")
+                        .header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+        var order = inOrder(appAccess, rbac);
+        order.verify(appAccess).requireForRequest(uid, approveId);
+        order.verify(rbac).approve(approveId, uid);
+        verify(rbac, never()).reject(any(), any());
+    }
+
+    @Test
+    void app_access_ra_soat_goi_kiem_approve() throws Exception {
+        grant(AppAccessApi.APP_APPROVE);
+        UUID target = UUID.randomUUID();
+
+        mvc.perform(post("/api/v1/admin/users/" + target + "/roles/NOTIFICATION_ADMIN/recertify")
+                .header("Authorization", bearer(valid()))).andExpect(status().isNoContent());
+        var order = inOrder(appAccess, rbac);
+        order.verify(appAccess).requireForRole(uid, "ticket-staff", "NOTIFICATION_ADMIN", target,
+                AppAccessApi.Action.APPROVE);
+        order.verify(rbac).recertify("ticket-staff", target, "NOTIFICATION_ADMIN", uid);
+    }
+
+    @Test
+    void staff_view_tim_duoc_nhan_vien_nhung_khong_tao_duoc() throws Exception {
+        grant(AppAccessApi.STAFF_VIEW);
+        when(directory.search(any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage(List.of(), 0, 0, 20));
+
+        mvc.perform(get("/api/v1/admin/users?q=van").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/admin/users").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeCode\":\"NV001\",\"displayName\":\"A\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+        verify(directory, never()).provision(any());
+    }
+
+    @Test
+    void hang_cho_duyet_loc_theo_application() throws Exception {
+        grant(AppAccessApi.APP_APPROVE);
+        Instant now = Instant.now();
+        when(rbac.pendingRequests("ticket-staff")).thenReturn(List.of(
+                new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "NOTIFICATION_ADMIN",
+                        java.util.Map.of(), UUID.randomUUID(), now, "notification"),
+                new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "TICKET_ADMIN",
+                        java.util.Map.of(), UUID.randomUUID(), now, "ticket")));
+        when(rbac.recertificationDue(eq("ticket-staff"), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(List.of(
+                        new RecertificationDueView(UUID.randomUUID(), "TICKET_ADMIN", java.util.Map.of(), now, now,
+                                "ticket"),
+                        new RecertificationDueView(UUID.randomUUID(), "NOTIFICATION_ADMIN", java.util.Map.of(), now,
+                                now, "notification")));
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(java.util.Set.of("notification"));
+
+        mvc.perform(get("/api/v1/admin/role-assignments").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].roleCode").value("NOTIFICATION_ADMIN"))
+                .andExpect(jsonPath("$[0].application").value("notification"));
+        mvc.perform(get("/api/v1/admin/role-recertifications").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].application").value("notification"));
+    }
+
+    @Test
+    void ma_tran_vai_tro_loc_theo_application() throws Exception {
+        grant(AppAccessApi.APP_GRANT);
+        when(rbac.listRoles("ticket-staff")).thenReturn(List.of(
+                new RoleView("SYSTEM_ADMIN", true, List.of(), java.util.Set.of(), "identity"),
+                new RoleView("NOTIFICATION_ADMIN", true, List.of(), java.util.Set.of(), "notification"),
+                new RoleView("NOTIFICATION_EDITOR", false, List.of(), java.util.Set.of(), "notification"),
+                new RoleView("TICKET_ADMIN", true, List.of(), java.util.Set.of(), "ticket")));
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT))
+                .thenReturn(java.util.Set.of("notification", "ticket"));
+
+        mvc.perform(get("/api/v1/admin/role-matrix").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].code").value("NOTIFICATION_ADMIN"));
+        mvc.perform(get("/api/v1/admin/role-matrix?app=ticket").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].code").value("TICKET_ADMIN"));
+        mvc.perform(get("/api/v1/admin/role-matrix?app=identity").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void danh_sach_application_cua_nguoi_goi() throws Exception {
+        grant(AppAccessApi.APP_GRANT);
+        when(rbac.applications()).thenReturn(List.of(new ApplicationView("identity", "Identity"),
+                new ApplicationView("notification", "Notification Hub"), new ApplicationView("ticket", "Ticket")));
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(java.util.Set.of("notification"));
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(java.util.Set.of("ticket"));
+
+        mvc.perform(get("/api/v1/admin/applications").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].code").value("notification"))
+                .andExpect(jsonPath("$[0].nameVi").value("Notification Hub"))
+                .andExpect(jsonPath("$[1].code").value("ticket"));
+
+        grant();
+        mvc.perform(get("/api/v1/admin/applications").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
     }
 
     // ---- GET/POST /api/v1/admin/users

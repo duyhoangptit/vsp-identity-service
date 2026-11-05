@@ -2,6 +2,8 @@ package vn.hsr.ticket.identity.shared.infrastructure.security;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.security.oauth2.jwt.Jwt;
 import vn.hsr.ticket.identity.policy.api.PolicyApi;
@@ -34,8 +36,14 @@ public class AdminPermissionGuard {
 
     /** @return id người gọi, để làm {@code requestedBy}/{@code approverId}. */
     public UUID require(Jwt jwt, String permission) {
+        return requireAny(jwt, permission);
+    }
+
+    /** Như {@link #require} nhưng chỉ cần có ít nhất một trong {@code permissions}. */
+    public UUID requireAny(Jwt jwt, String... permissions) {
         UUID caller = UUID.fromString(jwt.getSubject());
-        if (!rbac.permissionsOf(caller).contains(permission)) {
+        Set<String> held = rbac.permissionsOf(caller);
+        if (Arrays.stream(permissions).noneMatch(held::contains)) {
             throw new DomainException(IdentityError.FORBIDDEN);
         }
         return caller;
@@ -47,7 +55,12 @@ public class AdminPermissionGuard {
      * SPA gọi {@code POST /backoffice/v1/auth/step-up}. Kiểm quyền trước để người không có quyền nhận 403 IDN-4031.
      */
     public UUID requireRecent(Jwt jwt, String permission) {
-        UUID caller = require(jwt, permission);
+        return requireRecentAny(jwt, permission);
+    }
+
+    /** Như {@link #requireRecent} nhưng chỉ cần có ít nhất một trong {@code permissions}. */
+    public UUID requireRecentAny(Jwt jwt, String... permissions) {
+        UUID caller = requireAny(jwt, permissions);
         Object authTime = jwt.getClaim("auth_time");
         if (!(authTime instanceof Number seconds)
                 || Instant.ofEpochSecond(seconds.longValue()).plus(policies.forTenantCode(staffTenant).stepUp().maxAge()).isBefore(clock.instant())) {

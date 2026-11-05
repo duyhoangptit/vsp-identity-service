@@ -68,6 +68,9 @@ public interface RbacApi {
     /** Ma trận vai trò x permission của một realm. */
     List<RoleView> listRoles(String tenantCode);
 
+    /** Các application đang ACTIVE, theo mã. Người gọi lọc theo phạm vi quản lý ({@link AppAccessApi#applications}). */
+    List<ApplicationView> applications();
+
     /** Yêu cầu gán vai trò nhạy cảm đang chờ duyệt của một realm. */
     List<AssignmentRequestView> pendingRequests(String tenantCode);
 
