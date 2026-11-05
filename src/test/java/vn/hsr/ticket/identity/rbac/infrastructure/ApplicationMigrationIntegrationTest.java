@@ -109,4 +109,47 @@ class ApplicationMigrationIntegrationTest {
                 + "application_id) VALUES ('foo.bar', 'x', :a)").param("a", identity).update())
                 .hasMessageContaining("ck_permission_permission_code");
     }
+
+    private static Set<String> notif(String... suffixes) {
+        return java.util.Arrays.stream(suffixes).map(x -> "notification." + x).collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Test
+    void seed_role_notification_dung_ma_tran() {
+        Set<String> all = notif("dashboard.view", "message.view", "message.resend", "template.view",
+                "template.manage", "channel.view", "channel.manage", "client.manage", "alert.manage", "audit.view");
+        assertThat(permissionsOf("NOTIFICATION_ADMIN")).isEqualTo(all);
+        assertThat(permissionsOf("NOTIFICATION_TEMPLATE_EDITOR"))
+                .isEqualTo(notif("dashboard.view", "template.view", "template.manage"));
+        assertThat(permissionsOf("NOTIFICATION_SUPPORT"))
+                .isEqualTo(notif("dashboard.view", "message.view", "message.resend", "template.view"));
+        assertThat(permissionsOf("NOTIFICATION_AUDITOR"))
+                .isEqualTo(notif("dashboard.view", "message.view", "template.view", "channel.view", "audit.view"));
+        for (String role : List.of("NOTIFICATION_ADMIN", "NOTIFICATION_TEMPLATE_EDITOR", "NOTIFICATION_SUPPORT",
+                "NOTIFICATION_AUDITOR")) {
+            assertThat(appOfRole(role)).as(role).isEqualTo("notification");
+        }
+        assertThat(isSensitive("NOTIFICATION_ADMIN")).isTrue();
+        assertThat(isSensitive("NOTIFICATION_SUPPORT")).isFalse();
+        assertThat(scopeKeys("NOTIFICATION_ADMIN")).isEmpty();
+    }
+
+    @Test
+    void seed_app_access_manager() {
+        assertThat(appOfRole("APP_ACCESS_MANAGER")).isEqualTo("identity");
+        assertThat(isSensitive("APP_ACCESS_MANAGER")).isTrue();
+        assertThat(scopeKeys("APP_ACCESS_MANAGER")).containsExactly("applications");
+        assertThat(permissionsOf("APP_ACCESS_MANAGER")).containsExactlyInAnyOrder(
+                "identity.app_access.grant", "identity.app_access.approve", "identity.staff.view");
+    }
+
+    private boolean isSensitive(String roleCode) {
+        return jdbc.sql("SELECT is_sensitive FROM identity.role WHERE role_code = :r").param("r", roleCode)
+                .query(Boolean.class).single();
+    }
+
+    private List<String> scopeKeys(String roleCode) {
+        return List.of(jdbc.sql("SELECT required_scope_keys FROM identity.role WHERE role_code = :r")
+                .param("r", roleCode).query((rs, i) -> (String[]) rs.getArray(1).getArray()).single());
+    }
 }
