@@ -86,7 +86,7 @@ Application `DISABLED`: không gán mới được role của nó và không hi�
 
 `ticket.campaign.manage` (mô tả cũ "gửi thông báo hàng loạt") là chiến dịch marketing của Ticket; việc gửi đi qua API client của Notification Hub, không phải quyền vận hành Notification Hub. Sửa mô tả cho rõ.
 
-Role hiện có (`SYSTEM_ADMIN`, `USER_ADMIN`) thuộc app `identity`; 16 role nghiệp vụ còn lại thuộc app `ticket`. Hằng số trong `AdminPermissionGuard` và mọi chỗ dùng mã cũ (code, test, `CLAUDE.md` phần B) cập nhật theo.
+Role hiện có (`SYSTEM_ADMIN`, `USER_ADMIN`) thuộc app `identity`; 15 role nghiệp vụ còn lại thuộc app `ticket`. Hằng số trong `AdminPermissionGuard` và mọi chỗ dùng mã cũ (code, test, `CLAUDE.md` phần B) cập nhật theo.
 
 ## 4. Permission và role của Notification Hub
 
