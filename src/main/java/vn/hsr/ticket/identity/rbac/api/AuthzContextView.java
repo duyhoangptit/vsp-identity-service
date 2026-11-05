@@ -13,6 +13,7 @@ import java.util.UUID;
 public record AuthzContextView(UUID userId, List<RoleGrant> roles, Set<String> permissions,
                                Map<String, List<String>> attrs) {
 
-    public record RoleGrant(String roleCode, Set<String> permissions, Map<String, List<String>> scope) {
+    public record RoleGrant(String roleCode, Set<String> permissions, Map<String, List<String>> scope,
+                            String application) {
     }
 }

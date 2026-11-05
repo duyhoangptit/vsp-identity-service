@@ -741,7 +741,7 @@ class SecurityChainTest {
     void authz_context_cho_service_duoc_phep() throws Exception {
         when(rbac.authzContext(uid)).thenReturn(new vn.hsr.ticket.identity.rbac.api.AuthzContextView(uid,
                 List.of(new vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant("COUNTER_AGENT",
-                        java.util.Set.of("booking.view"), java.util.Map.of("branchIds", List.of("HNI")))),
+                        java.util.Set.of("booking.view"), java.util.Map.of("branchIds", List.of("HNI")), "ticket")),
                 java.util.Set.of("booking.view"), java.util.Map.of("branchIds", List.of("HNI"))));
 
         mvc.perform(get("/internal/v1/users/" + uid + "/authz-context").with(clientCert("CN=booking")))

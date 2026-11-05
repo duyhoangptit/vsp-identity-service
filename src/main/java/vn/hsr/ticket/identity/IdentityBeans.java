@@ -86,7 +86,9 @@ import vn.hsr.ticket.identity.staffbroker.infrastructure.client.AuthentikUserDir
 import vn.hsr.ticket.identity.staffbroker.infrastructure.scheduling.StaffReconcileJob;
 import vn.hsr.ticket.identity.rbac.application.RbacService;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
+import vn.hsr.ticket.identity.rbac.domain.ApplicationRepository;
 import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
+import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcApplicationRepository;
 import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRbacRepository;
 import vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleRepository;
 import vn.hsr.ticket.identity.account.api.AccountApi;
@@ -576,6 +578,11 @@ public class IdentityBeans {
     }
 
     // ---- rbac
+    @Bean
+    ApplicationRepository applicationRepository(JdbcClient jdbc) {
+        return new JdbcApplicationRepository(jdbc);
+    }
+
     @Bean
     RoleRepository roleRepository(JdbcClient jdbc) {
         return new JdbcRoleRepository(jdbc);

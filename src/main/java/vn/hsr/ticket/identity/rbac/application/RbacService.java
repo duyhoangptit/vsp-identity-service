@@ -131,15 +131,19 @@ public class RbacService implements RbacApi {
     public List<RoleView> listRoles(String tenantCode) {
         TenantView tenant = tenants.requireByCode(tenantCode);
         return roles.findAllByTenant(tenant.id()).stream()
-                .map(r -> new RoleView(r.code(), r.sensitive(), r.requiredScopeKeys(), r.permissions())).toList();
+                .map(r -> new RoleView(r.code(), r.sensitive(), r.requiredScopeKeys(), r.permissions(),
+                        r.application())).toList();
     }
 
     @Override
     public List<AssignmentRequestView> pendingRequests(String tenantCode) {
         TenantView tenant = tenants.requireByCode(tenantCode);
         return repository.findPendingRequests(tenant.id()).stream()
-                .map(q -> new AssignmentRequestView(q.id(), q.userId(), roleById(q).code(), q.scope(),
-                        q.requestedBy(), q.createdAt())).toList();
+                .map(q -> {
+                    Role role = roleById(q);
+                    return new AssignmentRequestView(q.id(), q.userId(), role.code(), q.scope(),
+                            q.requestedBy(), q.createdAt(), role.application());
+                }).toList();
     }
 
     @Override
@@ -226,9 +230,11 @@ public class RbacService implements RbacApi {
     public List<RecertificationDueView> recertificationDue(String tenantCode, Duration every, int limit) {
         TenantView tenant = tenants.requireByCode(tenantCode);
         return repository.findRecertificationDue(tenant.id(), clock.instant().minus(every), limit).stream()
-                .map(r -> new RecertificationDueView(r.userId(), roles.findById(r.roleId()).orElseThrow().code(),
-                        r.scope(), r.reviewedAt(), r.reviewedAt().plus(every)))
-                .toList();
+                .map(r -> {
+                    Role role = roles.findById(r.roleId()).orElseThrow();
+                    return new RecertificationDueView(r.userId(), role.code(), r.scope(), r.reviewedAt(),
+                            r.reviewedAt().plus(every), role.application());
+                }).toList();
     }
 
     @Override
@@ -310,7 +316,7 @@ public class RbacService implements RbacApi {
                 continue;
             }
             Map<String, List<String>> scope = normalize(userRole.scope());
-            grants.add(new RoleGrant(role.code(), new TreeSet<>(role.permissions()), scope));
+            grants.add(new RoleGrant(role.code(), new TreeSet<>(role.permissions()), scope, role.application()));
             permissions.addAll(role.permissions());
             scope.forEach((key, values) -> attrs.computeIfAbsent(key, k -> new TreeSet<>()).addAll(values));
         }

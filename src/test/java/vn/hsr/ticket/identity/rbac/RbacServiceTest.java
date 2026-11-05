@@ -30,14 +30,14 @@ import vn.hsr.ticket.identity.support.Wiring;
 
 class RbacServiceTest {
 
-    private static final Role COUNTER = new Role(1, 1, "COUNTER", false, List.of("branchId"), Set.of("ticket.sell"));
+    private static final Role COUNTER = new Role(1, 1, "COUNTER", false, List.of("branchId"), Set.of("ticket.sell"), "ticket");
     private static final Role ADMIN = new Role(2, 1, "SYSTEM_ADMIN", true, List.of(),
-            Set.of("identity.user.manage", "identity.role.approve"));
+            Set.of("identity.user.manage", "identity.role.approve"), "identity");
 
     private final Wiring w = new Wiring();
-    private static final Role OPS_VIEWER = new Role(3, 1, "OPS_VIEWER", false, List.of(), Set.of("trip.view"));
+    private static final Role OPS_VIEWER = new Role(3, 1, "OPS_VIEWER", false, List.of(), Set.of("trip.view"), "ticket");
     private static final Role REPORT_VIEWER = new Role(4, 1, "REPORT_VIEWER", false, List.of(),
-            Set.of("report.sales.view"));
+            Set.of("report.sales.view"), "ticket");
     private final Map<Integer, Role> roleById = Map.of(1, COUNTER, 2, ADMIN, 3, OPS_VIEWER, 4, REPORT_VIEWER);
     private final Map<UUID, RoleAssignmentRequest> requests = new HashMap<>();
     private final List<UserRole> userRoles = new ArrayList<>();

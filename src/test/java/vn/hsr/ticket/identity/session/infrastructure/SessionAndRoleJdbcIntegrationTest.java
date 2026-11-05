@@ -235,4 +235,18 @@ class SessionAndRoleJdbcIntegrationTest {
         assertThat(federation.findPartnerIdp(customer, "GPBANK")).isEmpty();
         assertThat(federation.findIdp(customer, "PARTNER_OIDC")).isEmpty();
     }
+
+    @Test
+    void jdbc_role_doc_duoc_application() {
+        var roles = new vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleRepository(jdbc);
+        var apps = new vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcApplicationRepository(jdbc);
+
+        assertThat(roles.findByCode(staffTenant, "NOTIFICATION_SUPPORT").orElseThrow().application())
+                .isEqualTo("notification");
+        assertThat(roles.findByCode(staffTenant, "SYSTEM_ADMIN").orElseThrow().application()).isEqualTo("identity");
+        assertThat(apps.findByCode("file")).get().satisfies(a -> assertThat(a.active()).isTrue());
+        assertThat(apps.findByCode("nope")).isEmpty();
+        assertThat(apps.findAll()).extracting(vn.hsr.ticket.identity.rbac.domain.Application::code)
+                .contains("identity", "ticket", "notification", "file");
+    }
 }

@@ -12,6 +12,9 @@ import vn.hsr.ticket.identity.rbac.domain.RoleRepository;
 
 public class JdbcRoleRepository implements RoleRepository {
 
+    private static final String SELECT_ROLE = """
+            SELECT r.*, a.app_code FROM identity.role r JOIN identity.application a ON a.id = r.application_id""";
+
     private final JdbcClient jdbc;
 
     public JdbcRoleRepository(JdbcClient jdbc) {
@@ -20,19 +23,19 @@ public class JdbcRoleRepository implements RoleRepository {
 
     @Override
     public Optional<Role> findByCode(int tenantId, String roleCode) {
-        return jdbc.sql("SELECT * FROM identity.role WHERE tenant_id = :t AND role_code = :c")
+        return jdbc.sql(SELECT_ROLE + " WHERE r.tenant_id = :t AND r.role_code = :c")
                 .param("t", tenantId).param("c", roleCode).query((rs, n) -> map(rs)).optional();
     }
 
     @Override
     public Optional<Role> findById(int roleId) {
-        return jdbc.sql("SELECT * FROM identity.role WHERE id = :id").param("id", roleId)
+        return jdbc.sql(SELECT_ROLE + " WHERE r.id = :id").param("id", roleId)
                 .query((rs, n) -> map(rs)).optional();
     }
 
     @Override
     public java.util.List<Role> findAllByTenant(int tenantId) {
-        return jdbc.sql("SELECT * FROM identity.role WHERE tenant_id = :t ORDER BY role_code").param("t", tenantId)
+        return jdbc.sql(SELECT_ROLE + " WHERE r.tenant_id = :t ORDER BY r.role_code").param("t", tenantId)
                 .query((rs, n) -> map(rs)).list();
     }
 
@@ -44,6 +47,6 @@ public class JdbcRoleRepository implements RoleRepository {
                 JOIN identity.permission p ON p.id = rp.permission_id WHERE rp.role_id = :id
                 """).param("id", id).query(String.class).list());
         return new Role(id, rs.getInt("tenant_id"), rs.getString("role_code"), rs.getBoolean("is_sensitive"),
-                Arrays.asList((String[]) keys.getArray()), permissions);
+                Arrays.asList((String[]) keys.getArray()), permissions, rs.getString("app_code"));
     }
 }
