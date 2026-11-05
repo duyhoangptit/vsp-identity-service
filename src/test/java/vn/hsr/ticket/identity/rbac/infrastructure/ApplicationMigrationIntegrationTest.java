@@ -1,0 +1,112 @@
+package vn.hsr.ticket.identity.rbac.infrastructure;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+import java.util.Set;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** Migration {@code identity.application}: đổi mã permission, gán application, trigger bất biến, trên PG16 thật. */
+@Testcontainers
+class ApplicationMigrationIntegrationTest {
+
+    @Container
+    static final PostgreSQLContainer PG = new PostgreSQLContainer("postgres:16-alpine");
+
+    private static JdbcClient jdbc;
+
+    private static final List<String> TICKET_ROLES = List.of(
+            "MARKETING_MANAGER", "MARKETING_DEPUTY_MANAGER", "MARKETING_STAFF", "TICKET_OFFICE_MANAGER",
+            "TICKET_OFFICE_DEPUTY", "COUNTER_AGENT", "COUNTER_SUPERVISOR", "REFUND_APPROVER", "OPS_MANAGER",
+            "OPS_STAFF", "PRICING_MANAGER", "CUSTOMER_SUPPORT_LEAD", "CUSTOMER_SUPPORT_AGENT",
+            "FINANCE_ACCOUNTANT", "AUDITOR");
+
+    @BeforeAll
+    static void migrate() {
+        var dataSource = new DriverManagerDataSource(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword());
+        Flyway.configure().dataSource(dataSource)
+                .locations("filesystem:src/main/resources/db/migration/platform",
+                        "filesystem:src/main/resources/db/migration/identity")
+                .schemas("identity").table("flyway_schema_history_identity")
+                .load().migrate();
+        jdbc = JdbcClient.create(dataSource);
+    }
+
+    private Set<String> permissionsOf(String roleCode) {
+        return Set.copyOf(jdbc.sql("""
+                SELECT p.permission_code FROM identity.role_permission rp
+                JOIN identity.role r ON r.id = rp.role_id
+                JOIN identity.permission p ON p.id = rp.permission_id
+                WHERE r.role_code = :r""").param("r", roleCode).query(String.class).list());
+    }
+
+    private String appOfRole(String roleCode) {
+        return jdbc.sql("""
+                SELECT a.app_code FROM identity.role r JOIN identity.application a ON a.id = r.application_id
+                WHERE r.role_code = :r""").param("r", roleCode).query(String.class).single();
+    }
+
+    private int appId(String code) {
+        return jdbc.sql("SELECT id FROM identity.application WHERE app_code = :c").param("c", code)
+                .query(Integer.class).single();
+    }
+
+    @Test
+    void doi_ma_permission_giu_nguyen_ma_tran() {
+        int bad = jdbc.sql("SELECT count(*) FROM identity.permission WHERE permission_code !~ "
+                + "'^[a-z][a-z0-9-]*\\.[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$'").query(Integer.class).single();
+        assertThat(bad).isZero();
+        assertThat(permissionsOf("COUNTER_AGENT")).containsExactlyInAnyOrder(
+                "ticket.booking.view", "ticket.booking.sell_counter", "ticket.booking.change",
+                "ticket.ticket.reissue", "ticket.refund.request", "ticket.trip.view", "ticket.pricing.view");
+        assertThat(permissionsOf("SYSTEM_ADMIN")).containsExactlyInAnyOrder(
+                "identity.user.manage", "identity.role.approve", "identity.policy.manage", "identity.key.rotate");
+        assertThat(jdbc.sql("SELECT description_vi FROM identity.permission WHERE permission_code = "
+                + "'ticket.campaign.manage'").query(String.class).single())
+                .isEqualTo("Tạo, sửa, chạy chiến dịch marketing của Ticket");
+    }
+
+    @Test
+    void role_thuoc_dung_application() {
+        assertThat(appOfRole("SYSTEM_ADMIN")).isEqualTo("identity");
+        assertThat(appOfRole("USER_ADMIN")).isEqualTo("identity");
+        for (String role : TICKET_ROLES) {
+            assertThat(appOfRole(role)).as(role).isEqualTo("ticket");
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM identity.application").query(Integer.class).single())
+                .isEqualTo(4);
+    }
+
+    @Test
+    void permission_sai_tien_to_app_bi_tu_choi() {
+        int notification = appId("notification");
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO identity.permission (permission_code, description_vi, "
+                + "application_id) VALUES ('ticket.x.view', 'x', :a)").param("a", notification).update())
+                .hasMessageContaining("ticket");
+    }
+
+    @Test
+    void role_permission_khac_application_bi_tu_choi() {
+        assertThatThrownBy(() -> jdbc.sql("""
+                INSERT INTO identity.role_permission (role_id, permission_id)
+                SELECT r.id, p.id FROM identity.role r, identity.permission p
+                WHERE r.role_code = 'USER_ADMIN' AND p.permission_code = 'ticket.booking.view'""").update())
+                .isInstanceOf(Exception.class);
+    }
+
+    @Test
+    void ma_permission_hai_doan_bi_tu_choi() {
+        int identity = appId("identity");
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO identity.permission (permission_code, description_vi, "
+                + "application_id) VALUES ('foo.bar', 'x', :a)").param("a", identity).update())
+                .hasMessageContaining("ck_permission_permission_code");
+    }
+}
