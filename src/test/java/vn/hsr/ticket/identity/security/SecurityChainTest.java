@@ -91,7 +91,8 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
         vn.hsr.ticket.identity.auth.infrastructure.web.DeviceKeyController.class,
         vn.hsr.ticket.identity.device.infrastructure.web.MyDevicesController.class,
         vn.hsr.ticket.identity.policy.infrastructure.web.AdminPolicyController.class,
-        vn.hsr.ticket.identity.token.infrastructure.web.AdminSigningKeyController.class})
+        vn.hsr.ticket.identity.token.infrastructure.web.AdminSigningKeyController.class,
+        vn.hsr.ticket.identity.rbac.infrastructure.web.MeAuthzController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
@@ -1206,5 +1207,66 @@ class SecurityChainTest {
                         .content("{\"partnerTicket\":\"p-1\"}"))
                 .andExpect(status().isUnprocessableEntity());
         verify(partners, never()).register(any());
+    }
+
+    // ---- GET /api/v1/me/authz?app=
+
+    private String staffToken() throws Exception {
+        Instant now = Instant.now();
+        return token("ticket-staff", STAFF_ISS, "ticket-platform", now.minusSeconds(5), now.plusSeconds(900),
+                keys.activeKey("ticket-staff"));
+    }
+
+    @Test
+    void me_authz_chi_tra_quyen_cua_app() throws Exception {
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        when(rbac.authzContext(uid)).thenReturn(new vn.hsr.ticket.identity.rbac.api.AuthzContextView(uid, List.of(
+                new vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant("NOTIFICATION_ADMIN",
+                        Set.of("notification.template.edit", "notification.template.view"),
+                        Map.of("channels", List.of("SMS")), "notification"),
+                new vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant("NOTIFICATION_AUDITOR",
+                        Set.of("notification.log.view"), Map.of("channels", List.of("EMAIL")), "notification"),
+                new vn.hsr.ticket.identity.rbac.api.AuthzContextView.RoleGrant("TICKET_OFFICE_MANAGER",
+                        Set.of("ticket.booking.view"), Map.of("branchIds", List.of("HNI")), "ticket")),
+                Set.of("notification.template.edit", "notification.template.view", "notification.log.view",
+                        "ticket.booking.view"),
+                Map.of("channels", List.of("SMS", "EMAIL"), "branchIds", List.of("HNI"))));
+
+        mvc.perform(get("/api/v1/me/authz").param("app", "notification")
+                        .header("Authorization", bearer(staffToken())))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.application").value("notification"))
+                .andExpect(jsonPath("$.roles[0]").value("NOTIFICATION_ADMIN"))
+                .andExpect(jsonPath("$.roles[1]").value("NOTIFICATION_AUDITOR"))
+                .andExpect(jsonPath("$.roles.length()").value(2))
+                .andExpect(jsonPath("$.permissions[0]").value("notification.log.view"))
+                .andExpect(jsonPath("$.permissions[1]").value("notification.template.edit"))
+                .andExpect(jsonPath("$.permissions[2]").value("notification.template.view"))
+                .andExpect(jsonPath("$.permissions.length()").value(3))
+                .andExpect(jsonPath("$.scope.channels[0]").value("EMAIL"))
+                .andExpect(jsonPath("$.scope.channels[1]").value("SMS"))
+                .andExpect(jsonPath("$.scope.branchIds").doesNotExist());
+    }
+
+    @Test
+    void me_authz_token_khach_tra_403() throws Exception {
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        mvc.perform(get("/api/v1/me/authz").param("app", "notification").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+        verify(rbac, never()).authzContext(any());
+    }
+
+    @Test
+    void me_authz_thieu_app_tra_422() throws Exception {
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        mvc.perform(get("/api/v1/me/authz").header("Authorization", bearer(staffToken())))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
+    }
+
+    @Test
+    void me_authz_khong_token_tra_401() throws Exception {
+        mvc.perform(get("/api/v1/me/authz").param("app", "notification")).andExpect(status().isUnauthorized());
     }
 }

@@ -13,6 +13,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -44,8 +45,9 @@ public class ProblemExceptionHandler {
         return response.body(problem);
     }
 
-    /** Body không phải JSON, sai kiểu hoặc giá trị enum lạ; path/query sai kiểu (vd id không phải uuid). */
-    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    /** Body không phải JSON, sai kiểu hoặc giá trị enum lạ; path/query sai kiểu (vd id không phải uuid) hoặc thiếu query bắt buộc. */
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
+            MissingServletRequestParameterException.class})
     public ResponseEntity<ProblemDetail> unreadable(Exception e) {
         return domain(new DomainException(IdentityError.VALIDATION_FAILED));
     }

@@ -77,7 +77,7 @@
 - BR-101: phiên nhân viên 8 giờ hoặc chốt ca; mới có hằng số phiên khách 30 ngày trong `AuthService`.
 - `user_role.grant_source` (`ADMIN`/`SSO_GROUP`, migration `V202610251100`) và `granted_by_user_id` giờ được ghi; dòng tạo trước migration nhận `ADMIN` nên không bị thu hồi tự động.
 - Lý do thu hồi phiên phải thuộc tập CHECK của `auth_session.revoke_reason` (`LOGOUT`, `REUSE_DETECTED`, `ADMIN`, `ACCOUNT_DELETED`, `SHIFT_CLOSED`, `DEVICE_REVOKED`, ...).
-- Body JSON hỏng, giá trị enum lạ hoặc path variable sai kiểu trả 422 `IDN-4222` (`ProblemExceptionHandler`), không phải 500.
+- Body JSON hỏng, giá trị enum lạ, path variable sai kiểu hoặc thiếu query param bắt buộc (vd `app` ở `/me/authz`) trả 422 `IDN-4222` (`ProblemExceptionHandler`), không phải 500.
 - Client OIDC dùng chung nằm ở module `federation` (`OidcClientApi`, `NimbusOidcClient`), trả claim thô; `staffbroker` ánh xạ sang `StaffIdentity` qua `FederatedOidcClient`. Decoder id_token cache theo IdP với bộ kiểm cố định (issuer, aud); nonce kiểm riêng mỗi lần (bản cũ gắn nonce vào decoder dùng chung, request song song có thể ghi đè nhau).
 - `platform.gen_uuid_v7()` được thay bằng bản không cần pgcrypto (`V202610232250`): bản đầu chỉ chạy khi DB user tên `identity`. Hai migration `platform` mới (`V202610232200`, `V202610232250`) thuộc đội Platform ở môi trường thật, cần báo họ.
 - Sự kiện đăng ký mang `requestId` (không phải `sid`).
@@ -353,7 +353,7 @@ Tách khỏi Redis seat-hold và hàng đợi ảo của lõi vé, để đợt 
 
 Khách hàng không nhúng permission: quyền của hành khách gần như cố định, và token của 10 triệu người cần nhỏ.
 
-Ghi chú cài đặt: `acr` là chuỗi `"1"|"2"|"3"`; token không có claim `tenant` hay `channel` (tenant lấy từ `iss`, kênh là `chn`); `aud` luôn là `ticket-platform`. Chỉ token realm `STAFF` có `roles` (mảng mã vai trò), `perms` (mảng permission, đã sắp xếp) và `attrs` (object, khoá là tên khoá phạm vi trong `user_role.scope`, ví dụ `{"branchIds":["HNI"]}`, giá trị luôn là mảng chuỗi).
+Ghi chú cài đặt: `acr` là chuỗi `"1"|"2"|"3"`; token không có claim `tenant` hay `channel` (tenant lấy từ `iss`, kênh là `chn`); `aud` luôn là `ticket-platform`. Chỉ token realm `STAFF` có `roles` (mảng mã vai trò), `perms` (mảng permission, đã sắp xếp) và `attrs` (object, khoá là tên khoá phạm vi trong `user_role.scope`, ví dụ `{"branchIds":["HNI"]}`, giá trị luôn là mảng chuỗi). Mã trong `perms` mang tiền tố application (`<app>.<resource>.<action>`), và `roles`/`perms`/`attrs` gộp mọi application; service của một application muốn quyền riêng của mình thì gọi `GET /api/v1/me/authz?app=` (mục 8.1). Khi `perms` vượt 200 mục, `RbacStaffClaimsAdapter` vẫn cấp đủ nhưng log WARN (chỉ `userId` và số lượng) để biết token đang phình.
 
 ### 5.2 Refresh token và xoay vòng
 
@@ -693,6 +693,7 @@ Theo 05-TECHSTACK §4: tiền tố `/api/v1`, header `Idempotency-Key`, `X-Chann
 | `POST /api/v1/auth/passkey/register/options`, `/verify` | Đăng ký passkey (web) | auth |
 | `POST /api/v1/auth/passkey/login/options`, `/verify` | Đăng nhập passkey | auth |
 | `POST /api/v1/auth/device-key/register/challenge`, `/register`, `/challenge`, `/login` | Khóa gắn thiết bị (mobile). `register/challenge` và `register` cần token đã qua OTP trong 10 phút; `challenge` và `login` không cần token | auth |
+| `GET /api/v1/me/authz?app=<code>` | Nhân viên xem quyền hiện hành của mình trong một application (`app` bắt buộc, thiếu thì 422 `IDN-4222`). Trả `{application, roles[], permissions[], scope}` chỉ gồm vai trò ACTIVE của application đó (permission hợp, sắp xếp; scope gộp theo khoá). Đọc DB nên mới hơn claim token. Token không thuộc realm `ticket-staff` thì 403 `IDN-4031`. `Cache-Control: no-store` | auth |
 | `GET /api/v1/me/devices`, `DELETE /api/v1/me/devices/{id}` | Thiết bị gắn khoá của tôi; gỡ thì thu hồi khoá và phiên của thiết bị | auth |
 | `GET /api/v1/auth/partner-oidc/{channel}/authorize` | 302 sang OIDC của đối tác (state, nonce, PKCE) | auth |
 | `POST /api/v1/auth/partner-oidc/{channel}/callback` | `{code, state, deviceRef?}` từ SPA trong webview; token trong body, scope `booking:self`. Người dùng mới: `IDN-4223` kèm `partnerTicket` | auth |
