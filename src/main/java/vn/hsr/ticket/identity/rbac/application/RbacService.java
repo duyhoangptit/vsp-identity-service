@@ -17,6 +17,7 @@ import java.util.UUID;
 import vn.hsr.ticket.identity.account.api.AccountApi;
 import vn.hsr.ticket.identity.policy.api.TenantApi;
 import vn.hsr.ticket.identity.policy.api.TenantView;
+import vn.hsr.ticket.identity.rbac.api.AppAccessApi;
 import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
 import vn.hsr.ticket.identity.rbac.api.AssignmentOutcome;
 import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
@@ -29,6 +30,8 @@ import vn.hsr.ticket.identity.rbac.api.RoleRecertificationDuePayload;
 import vn.hsr.ticket.identity.rbac.api.RoleRecertifiedPayload;
 import vn.hsr.ticket.identity.rbac.api.RoleRevokedPayload;
 import vn.hsr.ticket.identity.rbac.api.RoleView;
+import vn.hsr.ticket.identity.rbac.domain.Application;
+import vn.hsr.ticket.identity.rbac.domain.ApplicationRepository;
 import vn.hsr.ticket.identity.rbac.domain.AssignmentStatus;
 import vn.hsr.ticket.identity.rbac.domain.GrantSource;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
@@ -53,6 +56,7 @@ public class RbacService implements RbacApi {
 
     private final RoleRepository roles;
     private final RbacRepository repository;
+    private final ApplicationRepository applications;
     private final TenantApi tenants;
     private final SessionApi sessions;
     private final AccountApi accounts;
@@ -60,10 +64,12 @@ public class RbacService implements RbacApi {
     private final UnitOfWorkPort unitOfWork;
     private final Clock clock;
 
-    public RbacService(RoleRepository roles, RbacRepository repository, TenantApi tenants, SessionApi sessions,
-                       AccountApi accounts, OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock) {
+    public RbacService(RoleRepository roles, RbacRepository repository, ApplicationRepository applications,
+                       TenantApi tenants, SessionApi sessions, AccountApi accounts, OutboxPort outbox,
+                       UnitOfWorkPort unitOfWork, Clock clock) {
         this.roles = roles;
         this.repository = repository;
+        this.applications = applications;
         this.tenants = tenants;
         this.sessions = sessions;
         this.accounts = accounts;
@@ -85,6 +91,9 @@ public class RbacService implements RbacApi {
             if (!scope.containsKey(key)) {
                 throw new DomainException(IdentityError.SCOPE_REQUIRED);
             }
+        }
+        if (role.requiredScopeKeys().contains(AppAccessApi.SCOPE_KEY)) {
+            validateApplicationsScope(scope.get(AppAccessApi.SCOPE_KEY));
         }
         return unitOfWork.execute(() -> {
             var now = clock.instant();
@@ -264,6 +273,25 @@ public class RbacService implements RbacApi {
             outbox.append(OutboxPort.OutboxMessage.of("UserRole", userId.toString(), Topics.ROLE_RECERTIFIED,
                     "RoleRecertified", new RoleRecertifiedPayload(userId, role.code(), recertifiedBy, now)));
         });
+    }
+
+    /**
+     * Phạm vi {@code applications} (vai trò APP_ACCESS_MANAGER): mảng chuỗi không rỗng, mỗi phần tử là {@code "*"}
+     * hoặc {@code app_code} đang ACTIVE khác {@code identity} (spec 5.1).
+     */
+    private void validateApplicationsScope(Object value) {
+        if (!(value instanceof Collection<?> codes) || codes.isEmpty()) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED,
+                    "Phạm vi applications phải là danh sách mã ứng dụng");
+        }
+        for (Object code : codes) {
+            boolean valid = AppAccessApi.ALL.equals(code)
+                    || (code instanceof String app && !AppAccessService.IDENTITY_APP.equals(app)
+                    && applications.findByCode(app).map(Application::active).orElse(false));
+            if (!valid) {
+                throw new DomainException(IdentityError.VALIDATION_FAILED, "Mã ứng dụng trong phạm vi không hợp lệ");
+            }
+        }
     }
 
     /** Có phiên còn hiệu lực đã xác thực MFA (nhân viên: mọi phiên SSO đều bắt buộc {@code amr=mfa}). */

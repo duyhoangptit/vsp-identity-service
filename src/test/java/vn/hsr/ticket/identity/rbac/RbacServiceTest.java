@@ -17,6 +17,8 @@ import vn.hsr.ticket.identity.auth.api.RequestOtpCommand;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
 import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
 import vn.hsr.ticket.identity.rbac.application.RbacService;
+import vn.hsr.ticket.identity.rbac.domain.Application;
+import vn.hsr.ticket.identity.rbac.domain.ApplicationRepository;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
 import vn.hsr.ticket.identity.rbac.domain.Role;
 import vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest;
@@ -38,7 +40,10 @@ class RbacServiceTest {
     private static final Role OPS_VIEWER = new Role(3, 1, "OPS_VIEWER", false, List.of(), Set.of("trip.view"), "ticket");
     private static final Role REPORT_VIEWER = new Role(4, 1, "REPORT_VIEWER", false, List.of(),
             Set.of("report.sales.view"), "ticket");
-    private final Map<Integer, Role> roleById = Map.of(1, COUNTER, 2, ADMIN, 3, OPS_VIEWER, 4, REPORT_VIEWER);
+    private static final Role APP_ACCESS_MANAGER = new Role(5, 1, "APP_ACCESS_MANAGER", true, List.of("applications"),
+            Set.of("identity.app_access.grant", "identity.app_access.approve"), "identity");
+    private final Map<Integer, Role> roleById = Map.of(1, COUNTER, 2, ADMIN, 3, OPS_VIEWER, 4, REPORT_VIEWER,
+            5, APP_ACCESS_MANAGER);
     private final Map<UUID, RoleAssignmentRequest> requests = new HashMap<>();
     private final List<UserRole> userRoles = new ArrayList<>();
     private final RbacService rbac;
@@ -114,7 +119,20 @@ class RbacServiceTest {
             }
         };
         var tenants = new TenantQueryService(new Fakes.MemoryTenantRepository(), w.clock, Duration.ofSeconds(60));
-        rbac = new RbacService(roles, repo, tenants, w.sessions, w.accounts, w.outbox, w.uow, w.clock);
+        ApplicationRepository applications = new ApplicationRepository() {
+            private final List<Application> all = List.of(new Application(1, "identity", "Identity", true),
+                    new Application(2, "ticket", "Ticket", true), new Application(3, "notification", "Notification", true),
+                    new Application(4, "file", "File", false));
+
+            public Optional<Application> findByCode(String code) {
+                return all.stream().filter(a -> a.code().equals(code)).findFirst();
+            }
+
+            public List<Application> findAll() {
+                return all;
+            }
+        };
+        rbac = new RbacService(roles, repo, applications, tenants, w.sessions, w.accounts, w.outbox, w.uow, w.clock);
     }
 
     private UUID user() {
@@ -156,7 +174,8 @@ class RbacServiceTest {
         mfaSession(user);
         var outcome = rbac.assign(new AssignRoleCommand("CUSTOMER", user, "SYSTEM_ADMIN", Map.of(), admin1));
         assertThat(outcome.active()).isFalse();
-        assertThat(rbac.pendingRequests("CUSTOMER")).hasSize(1);
+        assertThat(rbac.pendingRequests("CUSTOMER")).singleElement()
+                .satisfies(q -> assertThat(q.application()).isEqualTo("identity"));
 
         assertThatThrownBy(() -> rbac.approve(outcome.pendingRequestId(), admin1))
                 .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.FORBIDDEN));
@@ -181,7 +200,7 @@ class RbacServiceTest {
     @Test
     void ma_tran_vai_tro_liet_ke_quyen() {
         assertThat(rbac.listRoles("CUSTOMER")).extracting(r -> r.code()).containsExactlyInAnyOrder("COUNTER", "SYSTEM_ADMIN",
-                "OPS_VIEWER", "REPORT_VIEWER");
+                "OPS_VIEWER", "REPORT_VIEWER", "APP_ACCESS_MANAGER");
     }
 
     @Test
@@ -196,6 +215,7 @@ class RbacServiceTest {
         assertThat(context.userId()).isEqualTo(user);
         assertThat(context.roles()).singleElement().satisfies(g -> {
             assertThat(g.roleCode()).isEqualTo("COUNTER");
+            assertThat(g.application()).isEqualTo("ticket");
             assertThat(g.permissions()).containsExactly("ticket.sell");
             assertThat(g.scope()).containsEntry("branchId", List.of("DNG", "HNI"));
         });
@@ -422,5 +442,27 @@ class RbacServiceTest {
         rbac.assign(new AssignRoleCommand("CUSTOMER", user, "OPS_VIEWER", Map.of(), admin1));
 
         assertThat(rbac.permissionsOf(user)).containsExactly("trip.view");
+    }
+
+    // ---- phạm vi applications của APP_ACCESS_MANAGER
+
+    @Test
+    void scope_applications_sai_dinh_dang_bi_tu_choi() {
+        UUID user = user();
+        List<Object> invalid = List.of("notification", List.of(), List.of("identity"), List.of("khong-co"),
+                List.of("file"), List.of("notification", 1));
+        for (Object value : invalid) {
+            assertThatThrownBy(() -> rbac.assign(new AssignRoleCommand("CUSTOMER", user, "APP_ACCESS_MANAGER",
+                    Map.of("applications", value), admin1)))
+                    .as("applications = %s", value)
+                    .satisfies(e -> assertThat(error(e).error()).isEqualTo(IdentityError.VALIDATION_FAILED));
+        }
+        assertThat(requests).isEmpty();
+
+        assertThat(rbac.assign(new AssignRoleCommand("CUSTOMER", user, "APP_ACCESS_MANAGER",
+                Map.of("applications", List.of("notification")), admin1)).active()).isFalse();
+        assertThat(rbac.assign(new AssignRoleCommand("CUSTOMER", user, "APP_ACCESS_MANAGER",
+                Map.of("applications", List.of("*")), admin1)).active()).isFalse();
+        assertThat(requests).hasSize(2);
     }
 }

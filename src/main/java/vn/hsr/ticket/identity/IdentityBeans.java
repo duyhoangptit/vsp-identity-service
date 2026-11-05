@@ -74,6 +74,7 @@ import vn.hsr.ticket.identity.policy.domain.TenantRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantPolicyRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.persistence.JdbcTenantRepository;
 import vn.hsr.ticket.identity.policy.infrastructure.yaml.YamlPolicyParser;
+import vn.hsr.ticket.identity.rbac.api.AppAccessApi;
 import vn.hsr.ticket.identity.rbac.api.RbacApi;
 import vn.hsr.ticket.identity.rbac.infrastructure.scheduling.PendingMfaLockJob;
 import vn.hsr.ticket.identity.rbac.infrastructure.scheduling.RecertificationReminderJob;
@@ -84,6 +85,7 @@ import vn.hsr.ticket.identity.staffbroker.api.StaffReconcileApi;
 import vn.hsr.ticket.identity.staffbroker.application.StaffReconcileService;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.client.AuthentikUserDirectory;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.scheduling.StaffReconcileJob;
+import vn.hsr.ticket.identity.rbac.application.AppAccessService;
 import vn.hsr.ticket.identity.rbac.application.RbacService;
 import vn.hsr.ticket.identity.rbac.domain.RbacRepository;
 import vn.hsr.ticket.identity.rbac.domain.ApplicationRepository;
@@ -594,9 +596,16 @@ public class IdentityBeans {
     }
 
     @Bean
-    RbacApi rbacApi(RoleRepository roles, RbacRepository repository, TenantApi tenants, SessionApi sessions,
-                    AccountApi accounts, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
-        return new RbacService(roles, repository, tenants, sessions, accounts, outbox, uow, clock);
+    RbacApi rbacApi(RoleRepository roles, RbacRepository repository, ApplicationRepository applications,
+                    TenantApi tenants, SessionApi sessions, AccountApi accounts, OutboxPort outbox,
+                    UnitOfWorkPort uow, Clock clock) {
+        return new RbacService(roles, repository, applications, tenants, sessions, accounts, outbox, uow, clock);
+    }
+
+    @Bean
+    AppAccessApi appAccessApi(RoleRepository roles, RbacRepository repository, ApplicationRepository applications,
+                              TenantApi tenants) {
+        return new AppAccessService(roles, repository, applications, tenants);
     }
 
     // ---- federation, staffbroker (SSO nhân viên qua authentik)
