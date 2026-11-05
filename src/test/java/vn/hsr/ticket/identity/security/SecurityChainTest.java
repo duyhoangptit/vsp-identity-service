@@ -1,6 +1,7 @@
 package vn.hsr.ticket.identity.security;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -27,7 +28,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -899,7 +902,8 @@ class SecurityChainTest {
         grant(AppAccessApi.APP_APPROVE);
         UUID approveId = UUID.randomUUID();
         UUID rejectId = UUID.randomUUID();
-        doThrow(new DomainException(IdentityError.FORBIDDEN)).when(appAccess).requireForRequest(uid, rejectId);
+        doThrow(new DomainException(IdentityError.FORBIDDEN)).when(appAccess)
+                .requireForRequest(uid, rejectId, AppAccessApi.Action.REJECT);
 
         mvc.perform(post("/api/v1/admin/role-assignments/" + approveId + "/approve")
                 .header("Authorization", bearer(valid()))).andExpect(status().isNoContent());
@@ -907,8 +911,10 @@ class SecurityChainTest {
                         .header("Authorization", bearer(valid())))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
         var order = inOrder(appAccess, rbac);
-        order.verify(appAccess).requireForRequest(uid, approveId);
+        order.verify(appAccess).requireForRequest(uid, approveId, AppAccessApi.Action.APPROVE);
         order.verify(rbac).approve(approveId, uid);
+        verify(appAccess).requireForRequest(uid, rejectId, AppAccessApi.Action.REJECT);
+        verify(appAccess, never()).requireForRequest(any(), eq(rejectId), eq(AppAccessApi.Action.APPROVE));
         verify(rbac, never()).reject(any(), any());
     }
 
@@ -928,7 +934,7 @@ class SecurityChainTest {
     @Test
     void staff_view_tim_duoc_nhan_vien_nhung_khong_tao_duoc() throws Exception {
         grant(AppAccessApi.STAFF_VIEW);
-        when(directory.search(any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+        when(directory.search(any(), anyInt(), anyInt()))
                 .thenReturn(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage(List.of(), 0, 0, 20));
 
         mvc.perform(get("/api/v1/admin/users?q=van").header("Authorization", bearer(valid())))
@@ -946,16 +952,16 @@ class SecurityChainTest {
         Instant now = Instant.now();
         when(rbac.pendingRequests("ticket-staff")).thenReturn(List.of(
                 new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "NOTIFICATION_ADMIN",
-                        java.util.Map.of(), UUID.randomUUID(), now, "notification"),
+                        Map.of(), UUID.randomUUID(), now, "notification"),
                 new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "TICKET_ADMIN",
-                        java.util.Map.of(), UUID.randomUUID(), now, "ticket")));
-        when(rbac.recertificationDue(eq("ticket-staff"), any(), org.mockito.ArgumentMatchers.anyInt()))
+                        Map.of(), UUID.randomUUID(), now, "ticket")));
+        when(rbac.recertificationDue(eq("ticket-staff"), any(), anyInt()))
                 .thenReturn(List.of(
-                        new RecertificationDueView(UUID.randomUUID(), "TICKET_ADMIN", java.util.Map.of(), now, now,
+                        new RecertificationDueView(UUID.randomUUID(), "TICKET_ADMIN", Map.of(), now, now,
                                 "ticket"),
-                        new RecertificationDueView(UUID.randomUUID(), "NOTIFICATION_ADMIN", java.util.Map.of(), now,
+                        new RecertificationDueView(UUID.randomUUID(), "NOTIFICATION_ADMIN", Map.of(), now,
                                 now, "notification")));
-        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(java.util.Set.of("notification"));
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(Set.of("notification"));
 
         mvc.perform(get("/api/v1/admin/role-assignments").header("Authorization", bearer(valid())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
@@ -967,15 +973,33 @@ class SecurityChainTest {
     }
 
     @Test
+    void nguoi_duyet_toan_cuc_thay_hang_cho_cua_moi_application() throws Exception {
+        grant(AppAccessApi.GLOBAL_APPROVE);
+        Instant now = Instant.now();
+        when(rbac.pendingRequests("ticket-staff")).thenReturn(List.of(
+                new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "NOTIFICATION_ADMIN", Map.of(),
+                        UUID.randomUUID(), now, "notification"),
+                new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "FILE_VIEWER", Map.of(),
+                        UUID.randomUUID(), now, "file")));
+        // "file" đang tắt nhưng người duyệt toàn cục vẫn thấy để từ chối/rà soát.
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE))
+                .thenReturn(Set.of("identity", "ticket", "notification", "file"));
+
+        mvc.perform(get("/api/v1/admin/role-assignments").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].application").value("file"));
+    }
+
+    @Test
     void ma_tran_vai_tro_loc_theo_application() throws Exception {
         grant(AppAccessApi.APP_GRANT);
         when(rbac.listRoles("ticket-staff")).thenReturn(List.of(
-                new RoleView("SYSTEM_ADMIN", true, List.of(), java.util.Set.of(), "identity"),
-                new RoleView("NOTIFICATION_ADMIN", true, List.of(), java.util.Set.of(), "notification"),
-                new RoleView("NOTIFICATION_EDITOR", false, List.of(), java.util.Set.of(), "notification"),
-                new RoleView("TICKET_ADMIN", true, List.of(), java.util.Set.of(), "ticket")));
+                new RoleView("SYSTEM_ADMIN", true, List.of(), Set.of(), "identity"),
+                new RoleView("NOTIFICATION_ADMIN", true, List.of(), Set.of(), "notification"),
+                new RoleView("NOTIFICATION_EDITOR", false, List.of(), Set.of(), "notification"),
+                new RoleView("TICKET_ADMIN", true, List.of(), Set.of(), "ticket")));
         when(appAccess.applications(uid, AppAccessApi.Action.GRANT))
-                .thenReturn(java.util.Set.of("notification", "ticket"));
+                .thenReturn(Set.of("notification", "ticket"));
 
         mvc.perform(get("/api/v1/admin/role-matrix").header("Authorization", bearer(valid())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3))
@@ -992,8 +1016,8 @@ class SecurityChainTest {
         grant(AppAccessApi.APP_GRANT);
         when(rbac.applications()).thenReturn(List.of(new ApplicationView("identity", "Identity"),
                 new ApplicationView("notification", "Notification Hub"), new ApplicationView("ticket", "Ticket")));
-        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(java.util.Set.of("notification"));
-        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(java.util.Set.of("ticket"));
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(Set.of("notification"));
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(Set.of("ticket"));
 
         mvc.perform(get("/api/v1/admin/applications").header("Authorization", bearer(valid())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))

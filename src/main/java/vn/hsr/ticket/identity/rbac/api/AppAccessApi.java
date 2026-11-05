@@ -17,19 +17,25 @@ public interface AppAccessApi {
      * {@code GRANT}: gán vai trò (GLOBAL_GRANT hoặc APP_GRANT trong phạm vi); không tự cấp cho mình qua đường APP_*;
      * app {@code DISABLED} thì VALIDATION_FAILED. {@code REVOKE}: thu hồi, cùng quyền và phạm vi như GRANT nhưng được
      * tự thu hồi và không kiểm app tắt. {@code APPROVE}: duyệt/từ chối/rà soát (GLOBAL_APPROVE hoặc APP_APPROVE trong
-     * phạm vi); không tự duyệt cho mình qua đường APP_*.
+     * phạm vi); không tự duyệt cho mình qua đường APP_*. {@code REJECT}: từ chối yêu cầu chờ duyệt, cùng quyền và phạm vi
+     * như APPROVE nhưng không kiểm tự từ chối và không kiểm app tắt.
      */
-    enum Action { GRANT, APPROVE, REVOKE }
+    enum Action { GRANT, APPROVE, REVOKE, REJECT }
 
     /** Ném FORBIDDEN nếu caller không được làm action trên role (tenant, roleCode) cho targetUserId. */
     void requireForRole(UUID caller, String tenantCode, String roleCode, UUID targetUserId, Action action);
 
     /**
-     * APPROVE trên role của yêu cầu; NOT_FOUND nếu không có yêu cầu. Duyệt là cấp mới nên app {@code DISABLED} thì
-     * VALIDATION_FAILED (kiểm sau quyền).
+     * {@code action} là APPROVE hoặc REJECT trên role của yêu cầu (khác thì IllegalArgumentException); NOT_FOUND nếu
+     * không có yêu cầu. APPROVE là cấp mới nên app {@code DISABLED} thì VALIDATION_FAILED (kiểm sau quyền) và không tự
+     * duyệt cho mình qua đường APP_*; REJECT không kiểm hai điều này.
      */
-    void requireForRequest(UUID caller, UUID requestId);
+    void requireForRequest(UUID caller, UUID requestId, Action action);
 
-    /** Mã application caller làm được action; có quyền GLOBAL thì gồm mọi app ACTIVE (kể cả identity). */
+    /**
+     * Mã application caller được làm action, không xét trạng thái app (app {@code DISABLED} vẫn có để còn xem, rà soát,
+     * thu hồi): có quyền GLOBAL thì mọi app (kể cả identity); phạm vi {@code "*"} thì mọi app trừ identity; mã cụ thể
+     * thì các mã đó (trừ identity).
+     */
     Set<String> applications(UUID caller, Action action);
 }

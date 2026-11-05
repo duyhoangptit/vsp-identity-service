@@ -124,7 +124,7 @@ public class AdminRbacController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void approve(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID requestId) {
         UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
-        appAccess.requireForRequest(caller, requestId);
+        appAccess.requireForRequest(caller, requestId, Action.APPROVE);
         rbac.approve(requestId, caller);
     }
 
@@ -132,7 +132,7 @@ public class AdminRbacController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void reject(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID requestId) {
         UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
-        appAccess.requireForRequest(caller, requestId);
+        appAccess.requireForRequest(caller, requestId, Action.REJECT);
         rbac.reject(requestId, caller);
     }
 

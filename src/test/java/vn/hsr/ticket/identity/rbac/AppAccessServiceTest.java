@@ -299,16 +299,37 @@ class AppAccessServiceTest {
 
         UUID star = UUID.randomUUID();
         give(star, APP_ACCESS_MANAGER, Map.of("applications", List.of("*")));
-        app(4, "file", false);
-        assertThat(appAccess.applications(star, Action.GRANT)).containsExactlyInAnyOrder("ticket", "notification");
+        assertThat(appAccess.applications(star, Action.GRANT))
+                .containsExactlyInAnyOrder("ticket", "notification", "file");
 
         UUID admin = UUID.randomUUID();
         give(admin, USER_ADMIN, Map.of());
         assertThat(appAccess.applications(admin, Action.GRANT))
-                .containsExactlyInAnyOrder("identity", "ticket", "notification");
+                .containsExactlyInAnyOrder("identity", "ticket", "notification", "file");
         assertThat(appAccess.applications(admin, Action.APPROVE)).isEmpty();
 
         assertThat(appAccess.applications(UUID.randomUUID(), Action.GRANT)).isEmpty();
+    }
+
+    @Test
+    void applications_gom_ca_application_tat() {
+        app(4, "file", false);
+
+        appAccessManager(List.of("file"));
+        assertThat(appAccess.applications(caller, Action.GRANT)).containsExactly("file");
+        assertThat(appAccess.applications(caller, Action.APPROVE)).containsExactly("file");
+
+        UUID star = UUID.randomUUID();
+        give(star, APP_ACCESS_MANAGER, Map.of("applications", List.of("*")));
+        assertThat(appAccess.applications(star, Action.APPROVE))
+                .containsExactlyInAnyOrder("ticket", "notification", "file");
+
+        UUID approver = UUID.randomUUID();
+        give(approver, ROLE_APPROVER, Map.of());
+        assertThat(appAccess.applications(approver, Action.APPROVE))
+                .containsExactlyInAnyOrder("identity", "ticket", "notification", "file");
+        assertThat(appAccess.applications(approver, Action.REJECT))
+                .containsExactlyInAnyOrder("identity", "ticket", "notification", "file");
     }
 
     @Test
@@ -321,9 +342,9 @@ class AppAccessServiceTest {
         requests.put(ticket, new RoleAssignmentRequest(ticket, target, COUNTER_AGENT.id(), UUID.randomUUID(),
                 Map.of("branchId", "HNI"), Instant.EPOCH));
 
-        ok(() -> appAccess.requireForRequest(caller, notif));
-        fails(() -> appAccess.requireForRequest(caller, ticket), IdentityError.FORBIDDEN);
-        fails(() -> appAccess.requireForRequest(caller, UUID.randomUUID()), IdentityError.NOT_FOUND);
+        ok(() -> appAccess.requireForRequest(caller, notif, Action.APPROVE));
+        fails(() -> appAccess.requireForRequest(caller, ticket, Action.APPROVE), IdentityError.FORBIDDEN);
+        fails(() -> appAccess.requireForRequest(caller, UUID.randomUUID(), Action.APPROVE), IdentityError.NOT_FOUND);
     }
 
     // ---- thu hồi (REVOKE)
@@ -378,14 +399,15 @@ class AppAccessServiceTest {
         UUID request = pendingRequest(target, FILE_VIEWER);
 
         appAccessManager(List.of("file"));
-        fails(() -> appAccess.requireForRequest(caller, request), IdentityError.VALIDATION_FAILED);
+        fails(() -> appAccess.requireForRequest(caller, request, Action.APPROVE), IdentityError.VALIDATION_FAILED);
 
         UUID approver = UUID.randomUUID();
         give(approver, ROLE_APPROVER, Map.of());
-        fails(() -> appAccess.requireForRequest(approver, request), IdentityError.VALIDATION_FAILED);
+        fails(() -> appAccess.requireForRequest(approver, request, Action.APPROVE), IdentityError.VALIDATION_FAILED);
 
         // Chưa có quyền thì vẫn FORBIDDEN trước (không lộ trạng thái app).
-        fails(() -> appAccess.requireForRequest(UUID.randomUUID(), request), IdentityError.FORBIDDEN);
+        fails(() -> appAccess.requireForRequest(UUID.randomUUID(), request, Action.APPROVE),
+                IdentityError.FORBIDDEN);
 
         // Rà soát (requireForRole APPROVE) không kiểm app tắt.
         ok(approve("FILE_VIEWER"));
@@ -396,6 +418,42 @@ class AppAccessServiceTest {
         appAccessManager(List.of("notification"));
         UUID own = pendingRequest(caller, NOTIFICATION_ADMIN);
 
-        fails(() -> appAccess.requireForRequest(caller, own), IdentityError.FORBIDDEN);
+        fails(() -> appAccess.requireForRequest(caller, own, Action.APPROVE), IdentityError.FORBIDDEN);
+    }
+
+    @Test
+    void tu_choi_yeu_cau_cua_application_tat_duoc() {
+        app(4, "file", false);
+        UUID request = pendingRequest(target, FILE_VIEWER);
+
+        appAccessManager(List.of("file"));
+        ok(() -> appAccess.requireForRequest(caller, request, Action.REJECT));
+        fails(() -> appAccess.requireForRequest(caller, request, Action.APPROVE), IdentityError.VALIDATION_FAILED);
+
+        UUID approver = UUID.randomUUID();
+        give(approver, ROLE_APPROVER, Map.of());
+        ok(() -> appAccess.requireForRequest(approver, request, Action.REJECT));
+
+        // Từ chối vẫn cần quyền duyệt và đúng phạm vi.
+        fails(() -> appAccess.requireForRequest(UUID.randomUUID(), request, Action.REJECT), IdentityError.FORBIDDEN);
+        UUID notificationOnly = UUID.randomUUID();
+        give(notificationOnly, APP_ACCESS_MANAGER, Map.of("applications", List.of("notification")));
+        fails(() -> appAccess.requireForRequest(notificationOnly, request, Action.REJECT), IdentityError.FORBIDDEN);
+        UUID grantOnly = UUID.randomUUID();
+        give(grantOnly, USER_ADMIN, Map.of());
+        fails(() -> appAccess.requireForRequest(grantOnly, request, Action.REJECT), IdentityError.FORBIDDEN);
+
+        // Tự từ chối yêu cầu của mình qua đường APP_* được (không phải cấp quyền).
+        UUID own = pendingRequest(caller, FILE_VIEWER);
+        ok(() -> appAccess.requireForRequest(caller, own, Action.REJECT));
+    }
+
+    @Test
+    void kiem_yeu_cau_chi_nhan_approve_hoac_reject() {
+        UUID request = pendingRequest(target, NOTIFICATION_ADMIN);
+        assertThatThrownBy(() -> appAccess.requireForRequest(caller, request, Action.GRANT))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> appAccess.requireForRequest(caller, request, Action.REVOKE))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

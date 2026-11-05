@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import vn.hsr.ticket.identity.auth.api.RegisterCommand;
 import vn.hsr.ticket.identity.auth.api.RequestOtpCommand;
 import vn.hsr.ticket.identity.policy.application.TenantQueryService;
+import vn.hsr.ticket.identity.rbac.api.ApplicationView;
 import vn.hsr.ticket.identity.rbac.api.AssignRoleCommand;
 import vn.hsr.ticket.identity.rbac.application.RbacService;
 import vn.hsr.ticket.identity.rbac.domain.Application;
@@ -468,7 +469,7 @@ class RbacServiceTest {
 
     @Test
     void danh_sach_application_chi_gom_app_dang_hoat_dong() {
-        assertThat(rbac.applications()).extracting(vn.hsr.ticket.identity.rbac.api.ApplicationView::code)
+        assertThat(rbac.applications()).extracting(ApplicationView::code)
                 .containsExactly("identity", "ticket", "notification");
         assertThat(rbac.applications().get(0).nameVi()).isEqualTo("Identity");
     }

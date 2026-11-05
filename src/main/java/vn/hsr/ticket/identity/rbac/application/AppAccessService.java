@@ -52,28 +52,30 @@ public class AppAccessService implements AppAccessApi {
     }
 
     @Override
-    public void requireForRequest(UUID caller, UUID requestId) {
+    public void requireForRequest(UUID caller, UUID requestId, Action action) {
+        if (action != Action.APPROVE && action != Action.REJECT) {
+            throw new IllegalArgumentException("Yêu cầu gán vai trò chỉ kiểm APPROVE hoặc REJECT: " + action);
+        }
         RoleAssignmentRequest request = repository.findRequest(requestId)
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
         Role role = roles.findById(request.roleId())
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
-        // Duyệt yêu cầu là cấp mới: app tắt thì không duyệt được.
-        require(caller, role, request.userId(), Action.APPROVE, true);
+        // Duyệt yêu cầu là cấp mới: app tắt thì không duyệt được; từ chối thì được.
+        require(caller, role, request.userId(), action, action == Action.APPROVE);
     }
 
     @Override
     public Set<String> applications(UUID caller, Action action) {
         Grants grants = grantsOf(caller, action);
-        Set<String> active = applications.findAll().stream().filter(Application::active).map(Application::code)
-                .collect(Collectors.toSet());
+        Set<String> all = applications.findAll().stream().map(Application::code).collect(Collectors.toSet());
         if (grants.global()) {
-            return Set.copyOf(active);
+            return Set.copyOf(all);
         }
         Set<String> result = new HashSet<>();
         for (String app : grants.scoped()) {
             if (ALL.equals(app)) {
-                active.stream().filter(a -> !IDENTITY_APP.equals(a)).forEach(result::add);
-            } else if (!IDENTITY_APP.equals(app) && active.contains(app)) {
+                all.stream().filter(a -> !IDENTITY_APP.equals(a)).forEach(result::add);
+            } else if (!IDENTITY_APP.equals(app)) {
                 result.add(app);
             }
         }
@@ -93,8 +95,8 @@ public class AppAccessService implements AppAccessApi {
             if (!inScope) {
                 throw new DomainException(IdentityError.FORBIDDEN, "Không có quyền trên ứng dụng của vai trò");
             }
-            // Đường app_access không được tự cấp/duyệt cho chính mình; tự thu hồi thì được (spec 5.2).
-            if (action != Action.REVOKE && caller.equals(targetUserId)) {
+            // Đường app_access không được tự cấp/duyệt cho chính mình; tự thu hồi, tự từ chối thì được (spec 5.2).
+            if ((action == Action.GRANT || action == Action.APPROVE) && caller.equals(targetUserId)) {
                 throw new DomainException(IdentityError.FORBIDDEN, "Không tự cấp quyền cho chính mình");
             }
         }
@@ -108,7 +110,7 @@ public class AppAccessService implements AppAccessApi {
      * các phạm vi {@code applications} của từng vai trò ACTIVE mang permission APP_*.
      */
     private Grants grantsOf(UUID caller, Action action) {
-        boolean approve = action == Action.APPROVE;
+        boolean approve = action == Action.APPROVE || action == Action.REJECT;
         String global = approve ? GLOBAL_APPROVE : GLOBAL_GRANT;
         String scopedPermission = approve ? APP_APPROVE : APP_GRANT;
         boolean isGlobal = false;
