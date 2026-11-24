@@ -206,6 +206,21 @@ class ApplicationMigrationIntegrationTest {
     }
 
     @Test
+    void seed_role_file_dung_ma_tran() {
+        Set<String> views = Set.of("file.asset.view", "file.history.view", "file.config.view");
+        Set<String> admin = new java.util.HashSet<>(views);
+        admin.add("file.config.manage");
+        assertThat(permissionsOf("FILE_ADMIN")).isEqualTo(admin);
+        assertThat(permissionsOf("FILE_VIEWER")).isEqualTo(views);
+        for (String role : List.of("FILE_ADMIN", "FILE_VIEWER")) {
+            assertThat(appOfRole(role)).as(role).isEqualTo("file");
+        }
+        assertThat(isSensitive("FILE_ADMIN")).isTrue();
+        assertThat(isSensitive("FILE_VIEWER")).isFalse();
+        assertThat(scopeKeys("FILE_ADMIN")).isEmpty();
+    }
+
+    @Test
     void seed_app_access_manager() {
         assertThat(appOfRole("APP_ACCESS_MANAGER")).isEqualTo("identity");
         assertThat(isSensitive("APP_ACCESS_MANAGER")).isTrue();
