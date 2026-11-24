@@ -85,8 +85,8 @@ class ApplicationMigrationIntegrationTest {
                 SELECT r.role_code FROM identity.role r JOIN identity.application a ON a.id = r.application_id
                 WHERE a.app_code = 'ticket'""").query(String.class).list())
                 .containsExactlyInAnyOrderElementsOf(TICKET_ROLES);
-        assertThat(jdbc.sql("SELECT count(*) FROM identity.application").query(Integer.class).single())
-                .isEqualTo(4);
+        assertThat(jdbc.sql("SELECT app_code FROM identity.application").query(String.class).list())
+                .containsExactlyInAnyOrder("identity", "ticket", "notification", "file", "catalog", "job");
     }
 
     @Test
@@ -176,6 +176,33 @@ class ApplicationMigrationIntegrationTest {
         assertThat(isSensitive("NOTIFICATION_ADMIN")).isTrue();
         assertThat(isSensitive("NOTIFICATION_SUPPORT")).isFalse();
         assertThat(scopeKeys("NOTIFICATION_ADMIN")).isEmpty();
+    }
+
+    @Test
+    void seed_role_catalog_dung_ma_tran() {
+        Set<String> editor = Set.of("catalog.lookup.manage", "catalog.calendar.manage", "catalog.reference.manage",
+                "catalog.setting.view", "catalog.import.execute");
+        Set<String> admin = new java.util.HashSet<>(editor);
+        admin.addAll(Set.of("catalog.setting.manage", "catalog.clock.manage"));
+        assertThat(permissionsOf("CATALOG_ADMIN")).isEqualTo(admin);
+        assertThat(permissionsOf("CATALOG_EDITOR")).isEqualTo(editor);
+        assertThat(permissionsOf("CATALOG_CLOCK_OPERATOR")).containsExactly("catalog.clock.manage");
+        for (String role : List.of("CATALOG_ADMIN", "CATALOG_EDITOR", "CATALOG_CLOCK_OPERATOR")) {
+            assertThat(appOfRole(role)).as(role).isEqualTo("catalog");
+        }
+        assertThat(isSensitive("CATALOG_ADMIN")).isTrue();
+        assertThat(isSensitive("CATALOG_EDITOR")).isFalse();
+    }
+
+    @Test
+    void seed_role_job_dung_ma_tran() {
+        assertThat(permissionsOf("JOB_ADMIN")).containsExactlyInAnyOrder("job.task.view", "job.task.operate",
+                "job.task.manage", "job.definition.manage", "job.pgp_key.view", "job.pgp_key.manage");
+        assertThat(permissionsOf("JOB_OPERATOR")).containsExactlyInAnyOrder("job.task.view", "job.task.operate");
+        assertThat(permissionsOf("JOB_VIEWER")).containsExactly("job.task.view");
+        assertThat(appOfRole("JOB_ADMIN")).isEqualTo("job");
+        assertThat(isSensitive("JOB_ADMIN")).isTrue();
+        assertThat(isSensitive("JOB_OPERATOR")).isFalse();
     }
 
     @Test
