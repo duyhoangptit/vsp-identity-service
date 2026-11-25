@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  VinSpeed logging standard (devops/standards/README.md):
+  - profile "container" (Dockerfile ENV SPRING_PROFILES_INCLUDE=container): JSON logstash ra stdout cho Alloy -> Loki
+    (field level, logger_name, message, @timestamp, MDC). Spring Boot StructuredLogEncoder, không dùng
+    logstash-logback-encoder.
+  - không có "container" (IDE, test): text.
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <springProfile name="!container">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} [trace=%X{traceId:-}] - %msg%n%ex</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+    </springProfile>
+
+    <springProfile name="container">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+                <format>logstash</format>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+    </springProfile>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+    <logger name="org.apache.kafka" level="WARN"/>
+    <logger name="org.redisson" level="WARN"/>
+    <logger name="software.amazon.awssdk" level="WARN"/>
+</configuration>

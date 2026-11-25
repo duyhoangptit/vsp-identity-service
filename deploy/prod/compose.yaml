@@ -1,0 +1,38 @@
+# Production stack for identity-service on the VPS. Runs ONLY the app and reuses the shared vinspeed infra
+# (devops/compose.yml) on network `vinspeed-network`:
+#   vinspeed-postgres:5432  vinspeed-redis:6379  vinspeed-kafka:9092
+# Other apps reach this one as `identity-backend:8080` on vinspeed-network
+# (JWKS: http://identity-backend:8080/t/<tenant>/.well-known/jwks.json).
+#
+#   .env      → interpolation: IMAGE_REGISTRY, IMAGE_TAG, APP_PORT (IMAGE_TAG is rewritten by deploy.sh)
+#   app.env   → runtime config/secrets (DB/Redis password, PII keys, SSO secret, ...)
+#
+# Manual run:  docker compose up -d --wait
+name: identity
+
+services:
+  backend:
+    image: ${IMAGE_REGISTRY:?required}/backend:${IMAGE_TAG:?required}
+    restart: unless-stopped
+    env_file: [app.env]
+    environment:
+      IDENTITY_DB_URL: ${IDENTITY_DB_URL:-jdbc:postgresql://vinspeed-postgres:5432/identity}
+      IDENTITY_REDIS_HOST: vinspeed-redis
+      IDENTITY_REDIS_PORT: "6379"
+      IDENTITY_KAFKA_BOOTSTRAP: vinspeed-kafka:9092
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      SERVER_SHUTDOWN: graceful
+    ports:
+      - "127.0.0.1:${APP_PORT:-8181}:8080"   # public qua Nginx trên host (TLS)
+    stop_grace_period: 40s
+    mem_limit: 1g
+    networks:
+      vinspeed-network:
+        aliases: [identity-backend]   # Prometheus scrapes identity-backend:8080/actuator/prometheus
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+networks:
+  vinspeed-network:
+    external: true

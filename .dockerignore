@@ -1,0 +1,7 @@
+target/
+.git/
+.idea/
+.codegraph/
+.superpowers/
+.env
+*.pem

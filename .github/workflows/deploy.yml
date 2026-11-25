@@ -1,0 +1,151 @@
+name: deploy
+
+# VinSpeed standard (devops/standards/README.md) — single backend image per repo.
+# Auto: after the `ci` workflow passes on the default branch → build image → deploy to the VPS.
+# Manual: Actions → deploy → Run workflow (leave `tag` empty to build+deploy the selected
+#         branch, or set `tag` to an existing image tag / git SHA to roll back without building).
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing image tag (git SHA) to redeploy — empty = build current commit
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-identity-uat
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  # Docker build context / Dockerfile, relative to the repo root
+  BUILD_CONTEXT: .
+  DOCKERFILE: Dockerfile
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.vars.outputs.sha }}
+      tag: ${{ steps.vars.outputs.tag }}
+      image: ${{ steps.vars.outputs.image }}
+      build: ${{ steps.vars.outputs.build }}
+    steps:
+      - id: vars
+        env:
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          sha="${RUN_SHA:-$GITHUB_SHA}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          if [[ -n "$INPUT_TAG" ]]; then
+            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"; echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$sha" >> "$GITHUB_OUTPUT";       echo "build=true"  >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ needs.prepare.outputs.sha }}' }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.BUILD_CONTEXT }}
+          file: ${{ env.DOCKERFILE }}
+          push: true
+          tags: |
+            ${{ needs.prepare.outputs.image }}/backend:${{ needs.prepare.outputs.tag }}
+            ${{ needs.prepare.outputs.image }}/backend:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+  deploy:
+    needs: [prepare, build]
+    # run when build succeeded, or was skipped because a tag was given (rollback)
+    if: always() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment:
+      name: vinspeed-uat
+      url: ${{ vars.APP_URL }}
+    env:
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR || secrets.DEPLOY_DIR || '/opt/identity' }}
+      SSH_PORT: ${{ secrets.VPS_PORT || '22' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          sparse-checkout: deploy/prod
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          if ! pub=$(ssh-keygen -y -P '' -f ~/.ssh/id_deploy 2>&1); then
+            echo "::error::VPS_SSH_KEY is not a valid private key without passphrase. ssh-keygen: ${pub}"
+            exit 1
+          fi
+          if [[ -n "$KNOWN_HOSTS" ]]; then
+            # keep only "type key" of each entry and pin them to VPS_HOST (works whatever host form ssh-keyscan printed)
+            printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' | awk -v h="$VPS_HOST" '
+              /^[[:space:]]*#/ { next }
+              { for (i = 1; i < NF; i++) if ($i ~ /^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)$/) { print h, $i, $(i+1); next } }
+            ' > ~/.ssh/known_hosts
+            [[ -s ~/.ssh/known_hosts ]] || { echo "::error::VPS_KNOWN_HOSTS has no host key line (use the output of ssh-keyscan $VPS_HOST)"; exit 1; }
+          else
+            echo "::warning::VPS_KNOWN_HOSTS not set — trusting host key from ssh-keyscan"
+            ssh-keyscan -p "$SSH_PORT" "$VPS_HOST" > ~/.ssh/known_hosts
+          fi
+          printf 'Host vps\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n  HostKeyAlias %s\n  ServerAliveInterval 30\n' \
+            "$VPS_HOST" "$VPS_USER" "$SSH_PORT" "$VPS_HOST" > ~/.ssh/config
+
+      # Only the files needed to run. .env / app.env live on the VPS only and are never touched here.
+      - name: Upload compose files
+        run: |
+          ssh vps "mkdir -p '$DEPLOY_DIR'"
+          scp deploy/prod/compose.yaml deploy/prod/deploy.sh "vps:$DEPLOY_DIR/"
+
+      - name: Pull & restart on VPS
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          ssh vps bash -s -- "$DEPLOY_DIR" "$TAG" "$GITHUB_ACTOR" <<EOF
+          set -euo pipefail
+          cd "\$1"
+          echo '$GHCR_TOKEN' | docker login ghcr.io -u "\$3" --password-stdin >/dev/null
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          chmod +x deploy.sh
+          ./deploy.sh "\$2"
+          EOF
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Deploy \`${{ needs.prepare.outputs.tag }}\` → ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
