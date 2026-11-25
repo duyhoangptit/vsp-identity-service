@@ -3,6 +3,8 @@ on:
   push:
     branches: [master]
   pull_request:
+  # reused by deploy.yml as the test gate before deploying sit
+  workflow_call:
 
 jobs:
   backend:
