@@ -256,7 +256,7 @@ Cài đặt: use case mới trong `rbac` (ví dụ `RoleCatalogService`, `RoleCa
 
 ### 5.14 Không tự khoá hệ thống
 
-- Thu hồi vai trò (`DELETE /users/{id}/roles/{roleCode}`) hoặc vô hiệu tài khoản (`disable`) mà sau đó realm nhân viên không còn tài khoản `ACTIVE` nào có vai trò `ACTIVE` mang `identity.user.manage` thì `IDN-4093`. Kiểm trong cùng transaction (khoá các dòng `user_role` của vai trò mang quyền đó).
+- Thu hồi vai trò (`DELETE /users/{id}/roles/{roleCode}`) hoặc vô hiệu tài khoản (`disable`) mà sau đó realm nhân viên không còn tài khoản `ACTIVE` nào có vai trò `ACTIVE` mang `identity.user.manage` thì `IDN-4093`. Cài đặt: thu hồi kiểm trong transaction của thu hồi; vô hiệu kiểm ở `AdminPermissionGuard` trước khi gọi `account` (module `account` không phụ thuộc `rbac`), không cùng transaction. Không khoá dòng: hai admin thu hồi nhau đồng thời vẫn có thể lọt (cửa sổ rất hẹp).
 - Job tự vô hiệu (`identity_disable_inactive`, reconcile) không áp quy tắc này (đã có trần số lượng; người đã nghỉ phải bị vô hiệu). *(Quyết định của Claude.)*
 
 ### 5.15 Tài liệu và OpenAPI
