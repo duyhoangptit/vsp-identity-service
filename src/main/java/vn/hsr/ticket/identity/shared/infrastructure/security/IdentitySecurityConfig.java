@@ -67,9 +67,12 @@ public class IdentitySecurityConfig {
 
     @Bean
     public AdminPermissionGuard adminPermissionGuard(RbacApi rbac, PolicyApi policies,
+                                                     vn.hsr.ticket.identity.account.api.AccountApi accounts,
+                                                     vn.hsr.ticket.identity.policy.api.TenantApi tenants,
                                                      @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
                                                      ObjectProvider<Clock> clock) {
-        return new AdminPermissionGuard(rbac, policies, staffTenant, clock.getIfAvailable(Clock::systemUTC));
+        return new AdminPermissionGuard(rbac, policies, accounts, tenants, staffTenant,
+                clock.getIfAvailable(Clock::systemUTC));
     }
 
     @Bean

@@ -459,6 +459,76 @@ class SecurityChainTest {
         when(rbac.permissionsOf(uid)).thenReturn(java.util.Set.of(permissions));
     }
 
+    /** Mặc định mọi id là tài khoản realm nhân viên (tenant 2); test khách tự stub id riêng. */
+    @org.junit.jupiter.api.BeforeEach
+    void staffTargetsByDefault() {
+        when(accounts.findById(any())).thenAnswer(inv -> Optional.of(
+                new vn.hsr.ticket.identity.account.api.AccountView(inv.getArgument(0), 2, "ACTIVE")));
+    }
+
+    private UUID customerTarget() {
+        UUID id = UUID.randomUUID();
+        when(accounts.findById(id)).thenReturn(Optional.of(
+                new vn.hsr.ticket.identity.account.api.AccountView(id, 1, "ACTIVE")));
+        return id;
+    }
+
+    @Test
+    void admin_users_id_tai_khoan_khach_tra_404() throws Exception {
+        grant("identity.user.manage", "identity.role.approve");
+        UUID target = customerTarget();
+        String t = bearer(valid());
+        mvc.perform(post("/api/v1/admin/users/" + target + "/disable").header("Authorization", t)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"X\"}"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("IDN-4041"));
+        mvc.perform(post("/api/v1/admin/users/" + target + "/enable").header("Authorization", t))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/v1/admin/users/" + target + "/roles").header("Authorization", t)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"OPS_STAFF\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/roles/OPS_STAFF").header("Authorization", t))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/admin/users/" + target + "/simulate").header("Authorization", t)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"permission\":\"ticket.trip.view\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/admin/users/" + target + "/roles/OPS_STAFF/recertify").header("Authorization", t))
+                .andExpect(status().isNotFound());
+        verify(accounts, never()).disable(any(), any(), any());
+        verify(accounts, never()).enable(any());
+        verify(rbac, never()).assign(any());
+        verify(rbac, never()).revoke(any(), any(), any(), any());
+        verify(rbac, never()).recertify(any(), any(), any(), any());
+    }
+
+    @Test
+    void admin_users_id_tai_khoan_khong_ton_tai_hoac_da_xoa_tra_404() throws Exception {
+        grant("identity.user.manage");
+        UUID missing = UUID.randomUUID();
+        UUID deleted = UUID.randomUUID();
+        when(accounts.findById(missing)).thenReturn(Optional.empty());
+        when(accounts.findById(deleted)).thenReturn(Optional.of(
+                new vn.hsr.ticket.identity.account.api.AccountView(deleted, 2, "DELETED")));
+        for (UUID id : List.of(missing, deleted)) {
+            mvc.perform(post("/api/v1/admin/users/" + id + "/enable").header("Authorization", bearer(valid())))
+                    .andExpect(status().isNotFound());
+        }
+    }
+
+    @Test
+    void admin_users_id_khong_quyen_tra_403_truoc_khi_kiem_realm() throws Exception {
+        grant();
+        mvc.perform(post("/api/v1/admin/users/" + customerTarget() + "/enable").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+    }
+
+    @Test
+    void admin_users_id_token_cu_tra_4034_truoc_khi_kiem_realm() throws Exception {
+        grant("identity.user.manage");
+        mvc.perform(post("/api/v1/admin/users/" + customerTarget() + "/enable")
+                        .header("Authorization", bearer(loggedInMinutesAgo(30))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
+    }
+
     @Test
     void admin_khong_token_bi_chan() throws Exception {
         mvc.perform(post("/api/v1/admin/users/" + uid + "/enable")).andExpect(status().isUnauthorized());

@@ -36,13 +36,16 @@ public class AdminAccountController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void disable(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                         @Valid @RequestBody DisableBody body) {
-        accounts.disable(userId, body.reason(), guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE));
+        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
+        guard.requireStaffTarget(userId);
+        accounts.disable(userId, body.reason(), caller);
     }
 
     @PostMapping("/{id}/enable")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void enable(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId) {
         guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
+        guard.requireStaffTarget(userId);
         accounts.enable(userId);
     }
 

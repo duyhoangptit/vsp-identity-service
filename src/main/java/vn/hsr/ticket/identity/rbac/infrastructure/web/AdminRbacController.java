@@ -65,6 +65,7 @@ public class AdminRbacController {
     public AssignmentResponse assign(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                                      @Valid @RequestBody AssignBody body) {
         UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_GRANT, AppAccessApi.APP_GRANT);
+        guard.requireStaffTarget(userId);
         appAccess.requireForRole(caller, staffTenant, body.roleCode(), userId, Action.GRANT);
         AssignmentOutcome outcome = rbac.assign(
                 new AssignRoleCommand(staffTenant, userId, body.roleCode(), body.scope(), caller));
@@ -76,6 +77,7 @@ public class AdminRbacController {
     public void revoke(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                        @PathVariable("roleCode") String roleCode) {
         UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_GRANT, AppAccessApi.APP_GRANT);
+        guard.requireStaffTarget(userId);
         appAccess.requireForRole(caller, staffTenant, roleCode, userId, Action.REVOKE);
         rbac.revoke(staffTenant, userId, roleCode, caller);
     }
@@ -106,6 +108,7 @@ public class AdminRbacController {
     public SimulateResponse simulate(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                                      @Valid @RequestBody SimulateBody body) {
         guard.require(jwt, AdminPermissionGuard.USER_MANAGE);
+        guard.requireStaffTarget(userId);
         return new SimulateResponse(body.permission(), rbac.permissionsOf(userId).contains(body.permission()));
     }
 
@@ -151,6 +154,7 @@ public class AdminRbacController {
     public void recertify(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId,
                           @PathVariable("roleCode") String roleCode) {
         UUID caller = guard.requireRecentAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+        guard.requireStaffTarget(userId);
         appAccess.requireForRole(caller, staffTenant, roleCode, userId, Action.APPROVE);
         rbac.recertify(staffTenant, userId, roleCode, caller);
     }
