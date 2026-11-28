@@ -1149,6 +1149,34 @@ class SecurityChainTest {
                 .andExpect(jsonPath("$[0].permissions[0]").value("ticket.booking.view"));
     }
 
+    private vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffDetail detail(UUID id) {
+        return new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffDetail(id, "NV001", "Nguyễn Văn A",
+                "OPS", "ACTIVE", null, Instant.now(), Instant.now(), true, List.of(), List.of());
+    }
+
+    @Test
+    void chi_tiet_can_user_manage_va_no_store() throws Exception {
+        UUID target = UUID.randomUUID();
+        when(directory.detail(target)).thenReturn(detail(target));
+        grant(AppAccessApi.STAFF_VIEW);
+        mvc.perform(get("/api/v1/admin/users/" + target).header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden());
+        grant("identity.user.manage");
+        mvc.perform(get("/api/v1/admin/users/" + target).header("Authorization", bearer(loggedInMinutesAgo(60))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Nguyễn Văn A"))
+                .andExpect(jsonPath("$.ssoLinked").value(true))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+    }
+
+    @Test
+    void chi_tiet_tai_khoan_khach_404() throws Exception {
+        grant("identity.user.manage");
+        mvc.perform(get("/api/v1/admin/users/" + customerTarget()).header("Authorization", bearer(valid())))
+                .andExpect(status().isNotFound());
+        verify(directory, never()).detail(any());
+    }
+
     @Test
     void hang_cho_duyet_loc_theo_application() throws Exception {
         grant(AppAccessApi.APP_APPROVE);

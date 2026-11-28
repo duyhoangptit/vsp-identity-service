@@ -678,9 +678,11 @@ public class IdentityBeans {
     @Bean
     StaffDirectoryApi staffDirectoryApi(@Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
                                         StaffProfileRepository profiles, AccountApi accounts, RbacApi rbac,
-                                        FederationApi federation, PiiCipherPort cipher, OutboxPort outbox,
+                                        FederationApi federation, PiiCipherPort cipher,
+                                        vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefs, OutboxPort outbox,
                                         UnitOfWorkPort uow, Clock clock) {
-        return new StaffDirectoryService(staffTenant, profiles, accounts, rbac, federation, cipher, outbox, uow, clock);
+        return new StaffDirectoryService(staffTenant, profiles, accounts, rbac, federation, cipher, staffRefs, outbox,
+                uow, clock);
     }
 
     /**

@@ -36,13 +36,16 @@ public class StaffDirectoryService implements StaffDirectoryApi {
     private final RbacApi rbac;
     private final FederationApi federation;
     private final PiiCipherPort cipher;
+    private final vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefs;
     private final OutboxPort outbox;
     private final UnitOfWorkPort unitOfWork;
     private final Clock clock;
 
     public StaffDirectoryService(String staffTenant, StaffProfileRepository profiles, AccountApi accounts,
-                                 RbacApi rbac, FederationApi federation, PiiCipherPort cipher, OutboxPort outbox,
+                                 RbacApi rbac, FederationApi federation, PiiCipherPort cipher,
+                                 vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefs, OutboxPort outbox,
                                  UnitOfWorkPort unitOfWork, Clock clock) {
+        this.staffRefs = staffRefs;
         this.staffTenant = staffTenant;
         this.profiles = profiles;
         this.accounts = accounts;
@@ -89,6 +92,25 @@ public class StaffDirectoryService implements StaffDirectoryApi {
                             clock.instant())));
             return account.id();
         });
+    }
+
+    @Override
+    public StaffDetail detail(UUID userId) {
+        var account = accounts.detail(userId)
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND, "Không tìm thấy nhân viên"));
+        StaffProfile profile = profiles.findByUserId(userId).orElse(null);
+        var roles = rbac.rolesOf(userId);
+        var refs = staffRefs.refs(roles.stream().map(vn.hsr.ticket.identity.rbac.api.UserRoleView::grantedByUserId)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet()));
+        List<StaffRoleView> roleViews = roles.stream().map(r -> new StaffRoleView(r.roleCode(), r.nameVi(),
+                r.application(), r.sensitive(), r.status(), r.scope(), r.grantSource(), r.grantReason(),
+                r.grantedByUserId() == null ? null : refs.get(r.grantedByUserId()), r.grantedAt(),
+                r.lastRecertifiedAt())).toList();
+        var pending = rbac.requests(staffTenant, new vn.hsr.ticket.identity.rbac.api.RequestQuery("PENDING", userId, null));
+        return new StaffDetail(userId, profile == null ? null : profile.employeeCode(),
+                profile == null ? null : cipher.decrypt(profile.displayNameEnc(), profile.encKeyVersion()),
+                profile == null ? null : profile.departmentCode(), account.status(), account.disabledReason(),
+                account.lastLoginAt(), account.createdAt(), federation.isLinked(userId, PROVIDER), roleViews, pending);
     }
 
     private StaffSummary summary(StaffProfile p) {

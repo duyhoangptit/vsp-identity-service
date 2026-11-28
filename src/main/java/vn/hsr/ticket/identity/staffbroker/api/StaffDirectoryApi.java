@@ -1,6 +1,10 @@
 package vn.hsr.ticket.identity.staffbroker.api;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import vn.hsr.ticket.identity.rbac.api.AssignmentRequestView;
+import vn.hsr.ticket.identity.shared.port.StaffRefPort.StaffRef;
 import java.util.Set;
 import java.util.UUID;
 
@@ -20,6 +24,30 @@ public interface StaffDirectoryApi {
      * @throws vn.hsr.ticket.identity.shared.kernel.DomainException VALIDATION_FAILED, IDENTIFIER_EXISTS (mã đã có)
      */
     UUID provision(ProvisionStaffCommand command);
+
+    /**
+     * Chi tiết một nhân viên: hồ sơ, trạng thái, mọi vai trò chưa thu hồi, yêu cầu đang chờ duyệt. Tài khoản không có
+     * {@code staff_profile} thì mã, tên, phòng ban là null. Người gọi kiểm realm trước.
+     *
+     * @throws vn.hsr.ticket.identity.shared.kernel.DomainException NOT_FOUND nếu không có tài khoản
+     */
+    StaffDetail detail(UUID userId);
+
+    record StaffDetail(UUID userId, String employeeCode, String displayName, String departmentCode, String status,
+                       String disabledReason, Instant lastLoginAt, Instant createdAt, boolean ssoLinked,
+                       List<StaffRoleView> roles, List<AssignmentRequestView> pendingRequests) {
+
+        @Override
+        public String toString() {
+            return "StaffDetail[userId=" + userId + "]";
+        }
+    }
+
+    /** {@code grantedBy}: người gán, với vai trò nhạy cảm là người duyệt; null khi cấp theo group SSO. */
+    record StaffRoleView(String roleCode, String nameVi, String application, boolean sensitive, String status,
+                         Map<String, Object> scope, String grantSource, String grantReason, StaffRef grantedBy,
+                         Instant grantedAt, Instant lastRecertifiedAt) {
+    }
 
     record ProvisionStaffCommand(String employeeCode, String displayName, String departmentCode, UUID provisionedBy) {
 

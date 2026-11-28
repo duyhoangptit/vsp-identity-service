@@ -24,6 +24,9 @@ public interface AccountApi {
 
     Optional<AccountView> findById(UUID userId);
 
+    /** Như {@link #findById} kèm lý do vô hiệu, lần đăng nhập gần nhất, lúc tạo (màn chi tiết nhân viên). */
+    Optional<AccountDetailView> detail(UUID userId);
+
     /** Khoá ổn định (hex của blind index) của một SĐT, dùng làm khoá rate limit, OTP, khoá đăng nhập. Không phải PII thô. */
     String identifierKey(String tenantCode, String phone);
 

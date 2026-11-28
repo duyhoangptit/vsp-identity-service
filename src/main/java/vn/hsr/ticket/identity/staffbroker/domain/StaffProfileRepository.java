@@ -14,6 +14,8 @@ public interface StaffProfileRepository {
 
     Optional<UUID> findUserIdByEmployeeCode(String employeeCode);
 
+    Optional<StaffProfile> findByUserId(UUID userId);
+
     /**
      * Hồ sơ có tên (dạng tìm kiếm) chứa {@code text} hoặc mã nhân viên bằng {@code code}; cả hai null thì lấy tất cả.
      * Sắp theo tên.

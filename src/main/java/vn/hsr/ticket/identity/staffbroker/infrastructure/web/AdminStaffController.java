@@ -47,6 +47,16 @@ public class AdminStaffController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(directory.search(q, page, size));
     }
 
+    /** Chi tiết nhân viên: cần {@code identity.user.manage}, chỉ realm nhân viên, không cache (có tên đã giải mã). */
+    @GetMapping("/{id}")
+    public ResponseEntity<StaffDirectoryApi.StaffDetail> detail(@AuthenticationPrincipal Jwt jwt,
+                                                               @org.springframework.web.bind.annotation.PathVariable("id")
+                                                               UUID userId) {
+        guard.require(jwt, AdminPermissionGuard.USER_MANAGE);
+        guard.requireStaffTarget(userId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(directory.detail(userId));
+    }
+
     @PostMapping
     public ResponseEntity<ProvisionedResponse> provision(@AuthenticationPrincipal Jwt jwt,
                                                          @Valid @RequestBody ProvisionBody body) {

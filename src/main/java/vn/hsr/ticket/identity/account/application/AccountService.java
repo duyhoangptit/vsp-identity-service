@@ -154,6 +154,12 @@ public class AccountService implements AccountApi {
     }
 
     @Override
+    public Optional<vn.hsr.ticket.identity.account.api.AccountDetailView> detail(UUID userId) {
+        return repository.findById(userId).map(a -> new vn.hsr.ticket.identity.account.api.AccountDetailView(a.id(),
+                a.tenantId(), a.status().name(), a.disabledReason(), a.lastLoginAt(), a.createdAt()));
+    }
+
+    @Override
     public String identifierKey(String tenantCode, String phone) {
         TenantView tenant = tenants.requireByCode(tenantCode);
         byte[] hash = cipher.blindIndex(PHONE_CONTEXT, PhoneNumber.parse(phone).e164());

@@ -56,6 +56,12 @@ public class JdbcStaffProfileRepository implements StaffProfileRepository {
     }
 
     @Override
+    public Optional<StaffProfile> findByUserId(UUID userId) {
+        return jdbc.sql("SELECT * FROM identity.staff_profile WHERE user_id = :u").param("u", userId)
+                .query((rs, n) -> map(rs)).optional();
+    }
+
+    @Override
     public List<StaffProfile> search(String text, String code, int offset, int limit) {
         return jdbc.sql("SELECT * FROM identity.staff_profile WHERE " + MATCH
                         + " ORDER BY display_name_search, user_id LIMIT :limit OFFSET :offset")

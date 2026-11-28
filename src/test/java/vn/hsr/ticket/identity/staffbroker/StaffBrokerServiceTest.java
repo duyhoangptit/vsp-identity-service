@@ -133,7 +133,7 @@ class StaffBrokerServiceTest {
                 w.tokens, w.tenants, w.policies, oidc, store, profileRepo, mappings, new Fakes.HmacCipher(), w.outbox, w.uow,
                 w.clock);
         directory = new StaffDirectoryService(TENANT, profileRepo, w.accounts, rbac, federation, new Fakes.HmacCipher(),
-                w.outbox, w.uow, w.clock);
+                new Fakes.MemoryStaffRefs(), w.outbox, w.uow, w.clock);
     }
 
     private String begin() {

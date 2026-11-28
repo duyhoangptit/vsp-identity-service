@@ -1053,6 +1053,11 @@ public final class Fakes {
         }
 
         @Override
+        public Optional<StaffProfile> findByUserId(UUID userId) {
+            return rows.stream().filter(r -> r.userId().equals(userId)).findFirst();
+        }
+
+        @Override
         public List<StaffProfile> search(String text, String code, int offset, int limit) {
             return matching(text, code).skip(offset).limit(limit).toList();
         }
