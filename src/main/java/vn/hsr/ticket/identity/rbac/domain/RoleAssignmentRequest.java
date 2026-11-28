@@ -19,12 +19,19 @@ public final class RoleAssignmentRequest {
     private final UUID requestedBy;
     private final Map<String, Object> scope;
     private final Instant createdAt;
+    private final String reason;
     private Status status = Status.PENDING;
     private UUID approver;
     private Instant decidedAt;
 
     public RoleAssignmentRequest(UUID id, UUID userId, int roleId, UUID requestedBy, Map<String, Object> scope,
                                  Instant createdAt) {
+        this(id, userId, roleId, requestedBy, scope, createdAt, null);
+    }
+
+    public RoleAssignmentRequest(UUID id, UUID userId, int roleId, UUID requestedBy, Map<String, Object> scope,
+                                 Instant createdAt, String reason) {
+        this.reason = reason;
         this.id = id;
         this.userId = userId;
         this.roleId = roleId;
@@ -85,6 +92,11 @@ public final class RoleAssignmentRequest {
 
     public Instant createdAt() {
         return createdAt;
+    }
+
+    /** Lý do người gán nhập lúc yêu cầu (tuỳ chọn). */
+    public String reason() {
+        return reason;
     }
 
     public Status status() {

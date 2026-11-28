@@ -33,18 +33,18 @@ public class JdbcRbacRepository implements RbacRepository {
     public UserRole save(UserRole r) {
         jdbc.sql("""
                 INSERT INTO identity.user_role (user_id, role_id, scope, status, last_recertified_at,
-                                                granted_by_user_id, grant_source, granted_at)
+                                                granted_by_user_id, grant_source, granted_at, grant_reason)
                 VALUES (:user, :role, CAST(:scope AS jsonb), :status, :recert, :grantedBy, :source,
-                        COALESCE(:grantedAt, now()))
+                        COALESCE(:grantedAt, now()), :reason)
                 ON CONFLICT (user_id, role_id) DO UPDATE SET scope = EXCLUDED.scope, status = EXCLUDED.status,
                     last_recertified_at = EXCLUDED.last_recertified_at,
                     granted_by_user_id = EXCLUDED.granted_by_user_id, grant_source = EXCLUDED.grant_source,
-                    granted_at = EXCLUDED.granted_at
+                    granted_at = EXCLUDED.granted_at, grant_reason = EXCLUDED.grant_reason
                 """)
                 .param("user", r.userId()).param("role", r.roleId()).param("scope", json.writeValueAsString(r.scope()))
                 .param("status", r.status().name()).param("recert", ts(r.lastRecertifiedAt()))
                 .param("grantedBy", r.grantedBy()).param("source", r.source().name())
-                .param("grantedAt", ts(r.grantedAt())).update();
+                .param("grantedAt", ts(r.grantedAt())).param("reason", r.grantReason()).update();
         return r;
     }
 
@@ -76,15 +76,17 @@ public class JdbcRbacRepository implements RbacRepository {
     public RoleAssignmentRequest save(RoleAssignmentRequest q) {
         jdbc.sql("""
                 INSERT INTO identity.role_assignment_request (id, user_id, role_id, requested_scope,
-                    requested_by_user_id, approver_user_id, status, created_at, decided_at)
-                VALUES (:id, :user, :role, CAST(:scope AS jsonb), :by, :approver, :status, :createdAt, :decidedAt)
+                    requested_by_user_id, approver_user_id, status, created_at, decided_at, reason)
+                VALUES (:id, :user, :role, CAST(:scope AS jsonb), :by, :approver, :status, :createdAt, :decidedAt,
+                        :reason)
                 ON CONFLICT (id) DO UPDATE SET approver_user_id = EXCLUDED.approver_user_id,
                     status = EXCLUDED.status, decided_at = EXCLUDED.decided_at
                 """)
                 .param("id", q.id()).param("user", q.userId()).param("role", q.roleId())
                 .param("scope", json.writeValueAsString(q.scope())).param("by", q.requestedBy())
                 .param("approver", q.approver()).param("status", q.status().name())
-                .param("createdAt", ts(q.createdAt())).param("decidedAt", ts(q.decidedAt())).update();
+                .param("createdAt", ts(q.createdAt())).param("decidedAt", ts(q.decidedAt()))
+                .param("reason", q.reason()).update();
         return q;
     }
 
@@ -128,14 +130,16 @@ public class JdbcRbacRepository implements RbacRepository {
         return new UserRole(rs.getObject("user_id", UUID.class), rs.getInt("role_id"),
                 scope(rs.getString("scope")), AssignmentStatus.valueOf(rs.getString("status")),
                 instant(rs.getTimestamp("last_recertified_at")), rs.getObject("granted_by_user_id", UUID.class),
-                GrantSource.valueOf(rs.getString("grant_source")), instant(rs.getTimestamp("granted_at")));
+                GrantSource.valueOf(rs.getString("grant_source")), instant(rs.getTimestamp("granted_at")),
+                rs.getString("grant_reason"));
     }
 
     private RoleAssignmentRequest mapRequest(ResultSet rs) throws SQLException {
         // Trạng thái và người duyệt được khôi phục qua phương thức nghiệp vụ để giữ bất biến của aggregate.
         var q = new RoleAssignmentRequest(rs.getObject("id", UUID.class), rs.getObject("user_id", UUID.class),
                 rs.getInt("role_id"), rs.getObject("requested_by_user_id", UUID.class),
-                scope(rs.getString("requested_scope")), rs.getTimestamp("created_at").toInstant());
+                scope(rs.getString("requested_scope")), rs.getTimestamp("created_at").toInstant(),
+                rs.getString("reason"));
         UUID approver = rs.getObject("approver_user_id", UUID.class);
         Instant decidedAt = instant(rs.getTimestamp("decided_at"));
         switch (RoleAssignmentRequest.Status.valueOf(rs.getString("status"))) {

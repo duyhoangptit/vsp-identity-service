@@ -55,6 +55,8 @@ import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
  */
 public class RbacService implements RbacApi {
 
+    static final int MAX_REASON = 500;
+
     private final RoleRepository roles;
     private final RbacRepository repository;
     private final ApplicationRepository applications;
@@ -97,14 +99,15 @@ public class RbacService implements RbacApi {
         if (role.requiredScopeKeys().contains(AppAccessApi.SCOPE_KEY)) {
             validateApplicationsScope(scope.get(AppAccessApi.SCOPE_KEY));
         }
+        String reason = normalizeReason(command.reason());
         return unitOfWork.execute(() -> {
             var now = clock.instant();
             if (role.sensitive()) {
                 var request = repository.save(new RoleAssignmentRequest(Ulid.next(clock), command.userId(),
-                        role.id(), command.requestedBy(), scope, now));
+                        role.id(), command.requestedBy(), scope, now, reason));
                 return new AssignmentOutcome(false, request.id());
             }
-            activate(command.userId(), role, scope, command.requestedBy());
+            activate(command.userId(), role, scope, command.requestedBy(), GrantSource.ADMIN, reason);
             return new AssignmentOutcome(true, null);
         });
     }
@@ -120,12 +123,13 @@ public class RbacService implements RbacApi {
             repository.save(request);
             if (role.sensitive() && !hasMfaSession(request.userId())) {
                 UserRole pending = new UserRole(request.userId(), role.id(), request.scope(),
-                        AssignmentStatus.PENDING_APPROVAL, null, approverId, GrantSource.ADMIN, null);
+                        AssignmentStatus.PENDING_APPROVAL, null, approverId, GrantSource.ADMIN, null,
+                        request.reason());
                 pending.awaitMfa(clock.instant());
                 repository.save(pending);
                 return;
             }
-            activate(request.userId(), role, request.scope(), approverId);
+            activate(request.userId(), role, request.scope(), approverId, GrantSource.ADMIN, request.reason());
         });
     }
 
@@ -336,7 +340,7 @@ public class RbacService implements RbacApi {
                 entitled.add(role.id());
                 // App tắt: không cấp mới; vai trò group đã cấp vẫn giữ tới khi group thôi cấp.
                 if (!active.containsKey(role.id()) && applicationActive(role)) {
-                    activate(userId, role, Map.of(), null, GrantSource.SSO_GROUP);
+                    activate(userId, role, Map.of(), null, GrantSource.SSO_GROUP, null);
                 }
             }
             for (UserRole userRole : active.values()) {
@@ -388,14 +392,23 @@ public class RbacService implements RbacApi {
         return result;
     }
 
-    private void activate(UUID userId, Role role, Map<String, Object> scope, UUID approvedBy) {
-        activate(userId, role, scope, approvedBy, GrantSource.ADMIN);
+    /** Lý do gán: cắt khoảng trắng, rỗng thành null, tối đa {@value #MAX_REASON} ký tự. */
+    private static String normalizeReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return null;
+        }
+        String trimmed = reason.trim();
+        if (trimmed.length() > MAX_REASON) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED, "Lý do tối đa 500 ký tự");
+        }
+        return trimmed;
     }
 
-    private void activate(UUID userId, Role role, Map<String, Object> scope, UUID approvedBy, GrantSource source) {
+    private void activate(UUID userId, Role role, Map<String, Object> scope, UUID approvedBy, GrantSource source,
+                          String reason) {
         var now = clock.instant();
         UserRole userRole = new UserRole(userId, role.id(), scope, AssignmentStatus.PENDING_APPROVAL, null,
-                approvedBy, source, null);
+                approvedBy, source, null, reason);
         userRole.activate(now);
         repository.save(userRole);
         outbox.append(OutboxPort.OutboxMessage.of("UserRole", userId.toString(), Topics.ROLE_ASSIGNED,

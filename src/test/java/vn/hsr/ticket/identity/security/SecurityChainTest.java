@@ -574,6 +574,21 @@ class SecurityChainTest {
     }
 
     @Test
+    void admin_gan_vai_tro_truyen_ly_do() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        when(rbac.assign(any())).thenReturn(new AssignmentOutcome(true, null));
+        mvc.perform(put("/api/v1/admin/users/" + target + "/roles").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"OPS_STAFF\",\"reason\":\"abc\"}"))
+                .andExpect(status().isOk());
+        verify(rbac).assign(org.mockito.ArgumentMatchers.argThat(c -> "abc".equals(c.reason())));
+        mvc.perform(put("/api/v1/admin/users/" + target + "/roles").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"roleCode\":\"OPS_STAFF\",\"reason\":\"" + "x".repeat(501) + "\"}"))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
     void admin_duyet_truyen_nguoi_duyet() throws Exception {
         grant("identity.role.approve");
         UUID request = UUID.randomUUID();

@@ -68,7 +68,7 @@ public class AdminRbacController {
         guard.requireStaffTarget(userId);
         appAccess.requireForRole(caller, staffTenant, body.roleCode(), userId, Action.GRANT);
         AssignmentOutcome outcome = rbac.assign(
-                new AssignRoleCommand(staffTenant, userId, body.roleCode(), body.scope(), caller));
+                new AssignRoleCommand(staffTenant, userId, body.roleCode(), body.scope(), caller, body.reason()));
         return new AssignmentResponse(outcome.active(), outcome.pendingRequestId());
     }
 
@@ -159,7 +159,8 @@ public class AdminRbacController {
         rbac.recertify(staffTenant, userId, roleCode, caller);
     }
 
-    public record AssignBody(@NotBlank String roleCode, Map<String, Object> scope) {
+    public record AssignBody(@NotBlank String roleCode, Map<String, Object> scope,
+                             @jakarta.validation.constraints.Size(max = 500) String reason) {
     }
 
     public record AssignmentResponse(boolean active, UUID pendingRequestId) {

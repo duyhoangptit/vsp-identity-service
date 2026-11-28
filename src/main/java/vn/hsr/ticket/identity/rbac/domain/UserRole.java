@@ -15,13 +15,21 @@ public final class UserRole {
     private final UUID grantedBy;
     private final GrantSource source;
     private Instant grantedAt;
+    private final String grantReason;
+
+    public UserRole(UUID userId, int roleId, Map<String, Object> scope, AssignmentStatus status,
+                    Instant lastRecertifiedAt, UUID grantedBy, GrantSource source, Instant grantedAt) {
+        this(userId, roleId, scope, status, lastRecertifiedAt, grantedBy, source, grantedAt, null);
+    }
 
     /**
      * @param grantedBy người gán/duyệt; null khi hệ thống tự cấp theo group
      * @param grantedAt lúc vào trạng thái hiện tại (duyệt, có hiệu lực); dùng để tính hạn thiết lập MFA
+     * @param grantReason lý do của lần cấp hiện hành; null khi không nhập hoặc cấp theo group
      */
     public UserRole(UUID userId, int roleId, Map<String, Object> scope, AssignmentStatus status,
-                    Instant lastRecertifiedAt, UUID grantedBy, GrantSource source, Instant grantedAt) {
+                    Instant lastRecertifiedAt, UUID grantedBy, GrantSource source, Instant grantedAt,
+                    String grantReason) {
         this.userId = userId;
         this.roleId = roleId;
         this.scope = Map.copyOf(scope);
@@ -30,6 +38,7 @@ public final class UserRole {
         this.grantedBy = grantedBy;
         this.source = java.util.Objects.requireNonNull(source);
         this.grantedAt = grantedAt;
+        this.grantReason = grantReason;
     }
 
     public void activate(Instant now) {
@@ -93,5 +102,9 @@ public final class UserRole {
 
     public Instant grantedAt() {
         return grantedAt;
+    }
+
+    public String grantReason() {
+        return grantReason;
     }
 }
