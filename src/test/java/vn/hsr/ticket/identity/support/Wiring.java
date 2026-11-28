@@ -54,7 +54,9 @@ public final class Wiring {
     public final Fakes.MemoryRoleRepository roleRepository = new Fakes.MemoryRoleRepository();
     public final Fakes.MemoryRbacRepository rbacRepository = new Fakes.MemoryRbacRepository(roleRepository);
     public final Fakes.MemoryApplicationRepository applicationRepository = new Fakes.MemoryApplicationRepository();
-    public final Fakes.MemoryPermissionRepository permissionRepository = new Fakes.MemoryPermissionRepository();
+    public final Fakes.MemoryPermissionRepository permissionRepository = new Fakes.MemoryPermissionRepository(roleRepository);
+    /** Id vai trò đang có dòng map group SSO (cổng {@code GroupMappingPort} giả). */
+    public final java.util.Set<Integer> mappedRoleIds = new java.util.HashSet<>();
     public final TenantQueryService tenants;
     public final PolicyQueryService policies;
     public final CredentialService credentials;
@@ -70,6 +72,7 @@ public final class Wiring {
     /** Vai trò lấy từ {@link #roleRepository} (trống, test tự thêm). */
     public final RbacService rbac;
     public final AppAccessService appAccess;
+    public final vn.hsr.ticket.identity.rbac.application.RoleCatalogService roleCatalog;
 
     public Wiring() {
         this(true);
@@ -104,5 +107,7 @@ public final class Wiring {
                 policies, sessions, accounts,
                 outbox, uow, clock);
         appAccess = new AppAccessService(roleRepository, rbacRepository, applicationRepository, tenants);
+        roleCatalog = new vn.hsr.ticket.identity.rbac.application.RoleCatalogService(roleRepository, permissionRepository,
+                rbacRepository, applicationRepository, tenants, mappedRoleIds::contains, outbox, uow, clock);
     }
 }

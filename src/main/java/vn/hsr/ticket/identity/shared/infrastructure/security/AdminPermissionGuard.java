@@ -23,6 +23,7 @@ public class AdminPermissionGuard {
     public static final String ROLE_APPROVE = "identity.role.approve";
     public static final String POLICY_MANAGE = "identity.policy.manage";
     public static final String KEY_ROTATE = "identity.key.rotate";
+    public static final String ROLE_MANAGE = "identity.role.manage";
 
     private final RbacApi rbac;
     private final PolicyApi policies;

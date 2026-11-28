@@ -1095,6 +1095,10 @@ public final class Fakes {
             return this;
         }
 
+        public List<Role> all() {
+            return List.copyOf(byId.values());
+        }
+
         @Override
         public Optional<Role> findByCode(int tenantId, String roleCode) {
             return byId.values().stream().filter(r -> r.tenantId() == tenantId && r.code().equals(roleCode))
@@ -1241,6 +1245,45 @@ public final class Fakes {
     /** Danh mục mã quyền trong bộ nhớ; mã của vai trò không có ở đây thì mô tả là null. */
     public static final class MemoryPermissionRepository implements vn.hsr.ticket.identity.rbac.domain.PermissionRepository {
         public final Map<String, vn.hsr.ticket.identity.rbac.domain.Permission> byCode = new java.util.TreeMap<>();
+        private final MemoryRoleRepository roles;
+
+        public MemoryPermissionRepository(MemoryRoleRepository roles) {
+            this.roles = roles;
+        }
+
+        @Override
+        public vn.hsr.ticket.identity.rbac.domain.Permission insert(String code, int applicationId, String descriptionVi) {
+            int id = byCode.values().stream().mapToInt(vn.hsr.ticket.identity.rbac.domain.Permission::id).max().orElse(0) + 1;
+            var permission = new vn.hsr.ticket.identity.rbac.domain.Permission(id, code, code.split("\\.")[0],
+                    descriptionVi, Instant.EPOCH);
+            byCode.put(code, permission);
+            return permission;
+        }
+
+        @Override
+        public void updateDescription(String code, String descriptionVi) {
+            var p = byCode.get(code);
+            byCode.put(code, new vn.hsr.ticket.identity.rbac.domain.Permission(p.id(), code, p.application(),
+                    descriptionVi, Instant.EPOCH));
+        }
+
+        @Override
+        public void delete(String code) {
+            byCode.remove(code);
+        }
+
+        @Override
+        public Map<String, Integer> activeRoleCounts() {
+            Map<String, Integer> counts = new HashMap<>();
+            roles.all().stream().filter(r -> !r.archived())
+                    .forEach(r -> r.permissions().forEach(code -> counts.merge(code, 1, Integer::sum)));
+            return counts;
+        }
+
+        @Override
+        public boolean inAnyRole(String code) {
+            return roles.all().stream().anyMatch(r -> r.permissions().contains(code));
+        }
 
         public MemoryPermissionRepository put(vn.hsr.ticket.identity.rbac.domain.Permission permission) {
             byCode.put(permission.code(), permission);

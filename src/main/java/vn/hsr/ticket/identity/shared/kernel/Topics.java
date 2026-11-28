@@ -30,6 +30,8 @@ public final class Topics {
     public static final String ROLE_REVOKED = "identity.role.revoked.v1";
     public static final String ROLE_RECERTIFICATION_DUE = "identity.role.recertification_due.v1";
     public static final String ROLE_RECERTIFIED = "identity.role.recertified.v1";
+    public static final String ROLE_CHANGED = "identity.role.changed.v1";
+    public static final String PERMISSION_CHANGED = "identity.permission.changed.v1";
     public static final String DEVICE_BOUND = "identity.device.bound.v1";
     public static final String DEVICE_REVOKED = "identity.device.revoked.v1";
     public static final String POLICY_CHANGED = "identity.policy.changed.v1";

@@ -10,4 +10,16 @@ public interface PermissionRepository {
     List<Permission> findAll();
 
     Optional<Permission> findByCode(String code);
+
+    Permission insert(String code, int applicationId, String descriptionVi);
+
+    void updateDescription(String code, String descriptionVi);
+
+    void delete(String code);
+
+    /** Số vai trò ACTIVE chứa từng mã (mã không có vai trò nào thì vắng). */
+    java.util.Map<String, Integer> activeRoleCounts();
+
+    /** Mã còn nằm trong vai trò nào không, kể cả vai trò đã lưu trữ. */
+    boolean inAnyRole(String code);
 }

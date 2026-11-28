@@ -93,7 +93,8 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
         vn.hsr.ticket.identity.policy.infrastructure.web.AdminPolicyController.class,
         vn.hsr.ticket.identity.token.infrastructure.web.AdminSigningKeyController.class,
         vn.hsr.ticket.identity.rbac.infrastructure.web.MeAuthzController.class,
-        vn.hsr.ticket.identity.session.infrastructure.web.AdminSessionsController.class})
+        vn.hsr.ticket.identity.session.infrastructure.web.AdminSessionsController.class,
+        vn.hsr.ticket.identity.rbac.infrastructure.web.AdminRoleCatalogController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
@@ -179,6 +180,8 @@ class SecurityChainTest {
     vn.hsr.ticket.identity.token.api.SigningKeyAdminApi signingKeys;
     @MockitoBean
     vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefs;
+    @MockitoBean
+    vn.hsr.ticket.identity.rbac.api.RoleCatalogApi roleCatalog;
 
     private final UUID uid = UUID.randomUUID();
     private final UUID sid = UUID.randomUUID();
@@ -1269,6 +1272,67 @@ class SecurityChainTest {
         verify(directory).search(eq("van"),
                 eq(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffFilter("ACTIVE", "X", null, false)),
                 eq(0), eq(20));
+    }
+
+    @Test
+    void user_admin_xem_duoc_khong_sua_duoc_ma_quyen() throws Exception {
+        grant(AppAccessApi.GLOBAL_GRANT);
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(Set.of("ticket", "identity"));
+        when(roleCatalog.permissions(null)).thenReturn(List.of(
+                new vn.hsr.ticket.identity.rbac.api.PermissionView("ticket.trip.view", "ticket", "Xem", 1, true),
+                new vn.hsr.ticket.identity.rbac.api.PermissionView("file.asset.view", "file", "Xem file", 1, true)));
+        mvc.perform(get("/api/v1/admin/permissions").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].code").value("ticket.trip.view"));
+        mvc.perform(post("/api/v1/admin/permissions").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"ticket.trip.export\",\"descriptionVi\":\"Xuất\"}"))
+                .andExpect(status().isForbidden());
+        verify(roleCatalog, never()).createPermission(any(), any(), any());
+    }
+
+    @Test
+    void role_manage_thay_moi_ma_quyen_va_them_duoc() throws Exception {
+        grant("identity.role.manage");
+        when(roleCatalog.permissions("file")).thenReturn(List.of(
+                new vn.hsr.ticket.identity.rbac.api.PermissionView("file.asset.view", "file", "Xem file", 1, true)));
+        mvc.perform(get("/api/v1/admin/permissions?app=file").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        when(roleCatalog.createPermission("ticket.trip.export", "Xuất", uid)).thenReturn(
+                new vn.hsr.ticket.identity.rbac.api.PermissionView("ticket.trip.export", "ticket", "Xuất", 0, true));
+        mvc.perform(post("/api/v1/admin/permissions").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"ticket.trip.export\",\"descriptionVi\":\"Xuất\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.code").value("ticket.trip.export"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .patch("/api/v1/admin/permissions/ticket.trip.export").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"descriptionVi\":\"Xuất file\"}"))
+                .andExpect(status().isOk());
+        verify(roleCatalog).updatePermission("ticket.trip.export", "Xuất file", uid);
+        mvc.perform(delete("/api/v1/admin/permissions/ticket.trip.export").header("Authorization", bearer(valid())))
+                .andExpect(status().isNoContent());
+        verify(roleCatalog).deletePermission("ticket.trip.export", uid);
+    }
+
+    @Test
+    void them_ma_quyen_can_step_up() throws Exception {
+        grant("identity.role.manage");
+        mvc.perform(post("/api/v1/admin/permissions").header("Authorization", bearer(loggedInMinutesAgo(30)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"ticket.trip.export\",\"descriptionVi\":\"Xuất\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
+        mvc.perform(delete("/api/v1/admin/permissions/ticket.trip.export")
+                        .header("Authorization", bearer(loggedInMinutesAgo(30))))
+                .andExpect(jsonPath("$.code").value("IDN-4034"));
+        verify(roleCatalog, never()).deletePermission(any(), any());
+    }
+
+    @Test
+    void ma_quyen_dang_dung_tra_4093() throws Exception {
+        grant("identity.role.manage");
+        doThrow(new DomainException(IdentityError.IN_USE)).when(roleCatalog).deletePermission(any(), any());
+        mvc.perform(delete("/api/v1/admin/permissions/ticket.trip.view").header("Authorization", bearer(valid())))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDN-4093"));
     }
 
     @Test
