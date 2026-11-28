@@ -92,7 +92,8 @@ import vn.hsr.ticket.identity.token.infrastructure.web.JwksController;
         vn.hsr.ticket.identity.device.infrastructure.web.MyDevicesController.class,
         vn.hsr.ticket.identity.policy.infrastructure.web.AdminPolicyController.class,
         vn.hsr.ticket.identity.token.infrastructure.web.AdminSigningKeyController.class,
-        vn.hsr.ticket.identity.rbac.infrastructure.web.MeAuthzController.class})
+        vn.hsr.ticket.identity.rbac.infrastructure.web.MeAuthzController.class,
+        vn.hsr.ticket.identity.session.infrastructure.web.AdminSessionsController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
@@ -1175,6 +1176,87 @@ class SecurityChainTest {
         mvc.perform(get("/api/v1/admin/users/" + customerTarget()).header("Authorization", bearer(valid())))
                 .andExpect(status().isNotFound());
         verify(directory, never()).detail(any());
+    }
+
+    @Test
+    void phien_nhan_vien_khong_tra_ip() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        when(sessions.listActive(target)).thenReturn(List.of(view(session, target, Instant.now())));
+        mvc.perform(get("/api/v1/admin/users/" + target + "/sessions").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].sessionId").value(session.toString()))
+                .andExpect(jsonPath("$[0].channel").value("APP"))
+                .andExpect(jsonPath("$[0].authMethods[0]").value("otp"))
+                .andExpect(jsonPath("$[0].deviceRef").value("dev-1"))
+                .andExpect(jsonPath("$[0].ip").doesNotExist())
+                .andExpect(jsonPath("$[0].userAgent").doesNotExist())
+                .andExpect(jsonPath("$[0].userId").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+    }
+
+    @Test
+    void thu_hoi_phien_cua_nguoi_khac_404() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        when(sessions.findActive(session)).thenReturn(Optional.of(view(session, UUID.randomUUID(), Instant.now())));
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/sessions/" + session)
+                .header("Authorization", bearer(valid()))).andExpect(status().isNotFound());
+        verify(sessions, never()).revoke(any(), any());
+    }
+
+    @Test
+    void thu_hoi_phien_dung_nguoi_va_phien_da_thu_hoi_204() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        UUID gone = UUID.randomUUID();
+        when(sessions.findActive(session)).thenReturn(Optional.of(view(session, target, Instant.now())));
+        when(sessions.findActive(gone)).thenReturn(Optional.empty());
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/sessions/" + session)
+                .header("Authorization", bearer(valid()))).andExpect(status().isNoContent());
+        verify(sessions).revoke(session, "ADMIN");
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/sessions/" + gone)
+                .header("Authorization", bearer(valid()))).andExpect(status().isNoContent());
+        verify(sessions, never()).revoke(eq(gone), any());
+    }
+
+    @Test
+    void thu_hoi_phien_can_step_up() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/sessions/" + UUID.randomUUID())
+                        .header("Authorization", bearer(loggedInMinutesAgo(30))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4034"));
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/sessions").header("Authorization", bearer(loggedInMinutesAgo(30))))
+                .andExpect(jsonPath("$.code").value("IDN-4034"));
+        verify(sessions, never()).revokeAll(any(), any());
+    }
+
+    @Test
+    void thu_hoi_moi_phien_goi_revoke_all_ly_do_admin() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        mvc.perform(delete("/api/v1/admin/users/" + target + "/sessions").header("Authorization", bearer(valid())))
+                .andExpect(status().isNoContent());
+        verify(sessions).revokeAll(target, "ADMIN");
+        verify(accounts, never()).disable(any(), any(), any());
+    }
+
+    @Test
+    void phien_tai_khoan_khach_404_va_can_quyen() throws Exception {
+        grant("identity.user.manage");
+        UUID customer = customerTarget();
+        mvc.perform(get("/api/v1/admin/users/" + customer + "/sessions").header("Authorization", bearer(valid())))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/v1/admin/users/" + customer + "/sessions").header("Authorization", bearer(valid())))
+                .andExpect(status().isNotFound());
+        verify(sessions, never()).revokeAll(any(), any());
+        grant(AppAccessApi.STAFF_VIEW);
+        mvc.perform(get("/api/v1/admin/users/" + UUID.randomUUID() + "/sessions").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden());
     }
 
     @Test
