@@ -597,9 +597,10 @@ public class IdentityBeans {
 
     @Bean
     RbacApi rbacApi(RoleRepository roles, RbacRepository repository, ApplicationRepository applications,
-                    TenantApi tenants, SessionApi sessions, AccountApi accounts, OutboxPort outbox,
-                    UnitOfWorkPort uow, Clock clock) {
-        return new RbacService(roles, repository, applications, tenants, sessions, accounts, outbox, uow, clock);
+                    TenantApi tenants, PolicyApi policies, SessionApi sessions, AccountApi accounts,
+                    OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        return new RbacService(roles, repository, applications, tenants, policies, sessions, accounts, outbox, uow,
+                clock);
     }
 
     @Bean

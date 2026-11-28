@@ -58,6 +58,7 @@ public class YamlPolicyParser implements PolicyParserPort {
         Duration maxAge = duration(stepUp, "maxAge", "stepUp.maxAge", base.stepUp().maxAge());
         Duration deadline = duration(roles, "mfaSetupDeadline", "roles.mfaSetupDeadline",
                 base.roles().mfaSetupDeadline());
+        boolean fourEyes = bool(roles, "fourEyesApproval", "roles.fourEyesApproval", base.roles().fourEyesApproval());
         if (maxAge == null || deadline == null) {
             throw new PolicyFormatException("stepUp.maxAge và roles.mfaSetupDeadline không được để trống");
         }
@@ -74,7 +75,7 @@ public class YamlPolicyParser implements PolicyParserPort {
                 ? partnerScopes(map(root.get("partnerChannels"), "partnerChannels")) : base.partnerScopes();
 
         return new TenantPolicy(version, sessionPolicy, new TenantPolicy.Mfa(triggers), new TenantPolicy.StepUp(maxAge),
-                new TenantPolicy.Roles(deadline), new TenantPolicy.Sso(requireAmr, jit), partnerScopes);
+                new TenantPolicy.Roles(deadline, fourEyes), new TenantPolicy.Sso(requireAmr, jit), partnerScopes);
     }
 
     private static Map<String, Object> load(String yaml) {

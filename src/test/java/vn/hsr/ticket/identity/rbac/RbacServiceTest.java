@@ -138,7 +138,8 @@ class RbacServiceTest {
                 return all;
             }
         };
-        rbac = new RbacService(roles, repo, applications, tenants, w.sessions, w.accounts, w.outbox, w.uow, w.clock);
+        rbac = new RbacService(roles, repo, applications, tenants, w.policies, w.sessions, w.accounts, w.outbox, w.uow,
+                w.clock);
     }
 
     private UUID user() {

@@ -54,6 +54,58 @@ class StaffAdminRbacTest {
         return w.rbacRepository.find(user, role.id()).orElseThrow();
     }
 
+    // ---- duyệt chéo bật/tắt (spec 5.11)
+
+    void fourEyes(boolean on) {
+        w.policyRepository.put(STAFF_TENANT, "roles:\n  fourEyesApproval: " + on + "\n");
+    }
+
+    void mfaSession(UUID user) {
+        w.sessions.open(new OpenSessionCommand(user, STAFF_TENANT, "BO", null, List.of("fed", "mfa"), 2,
+                java.time.Duration.ofHours(8)));
+    }
+
+    @Test
+    void tat_duyet_cheo_vai_tro_nhay_cam_co_hieu_luc_ngay() {
+        fourEyes(false);
+        mfaSession(target);
+        var outcome = w.rbac.assign(new AssignRoleCommand(STAFF, target, "NOTIFICATION_ADMIN", Map.of(), admin));
+        assertThat(outcome.active()).isTrue();
+        assertThat(outcome.pendingRequestId()).isNull();
+        assertThat(w.rbacRepository.requests).isEmpty();
+        assertThat(roleOf(target, NOTIFICATION_ADMIN).status()).isEqualTo(AssignmentStatus.ACTIVE);
+        assertThat(roleOf(target, NOTIFICATION_ADMIN).grantedBy()).isEqualTo(admin);
+        assertThat(w.outbox.messages).anyMatch(m -> Topics.ROLE_ASSIGNED.equals(m.topic()));
+    }
+
+    @Test
+    void tat_duyet_cheo_chua_mfa_vao_pending_mfa() {
+        fourEyes(false);
+        var outcome = w.rbac.assign(new AssignRoleCommand(STAFF, target, "NOTIFICATION_ADMIN", Map.of(), admin, "Lý do"));
+        assertThat(outcome.active()).isFalse();
+        assertThat(outcome.pendingRequestId()).isNull();
+        assertThat(w.rbacRepository.requests).isEmpty();
+        assertThat(roleOf(target, NOTIFICATION_ADMIN).status()).isEqualTo(AssignmentStatus.PENDING_MFA);
+        assertThat(roleOf(target, NOTIFICATION_ADMIN).grantReason()).isEqualTo("Lý do");
+        assertThat(w.outbox.messages).noneMatch(m -> Topics.ROLE_ASSIGNED.equals(m.topic()));
+    }
+
+    @Test
+    void bat_duyet_cheo_giu_hanh_vi_cu() {
+        w.policyRepository.put(STAFF_TENANT, "session:\n  maxActivePerUser: 3\n");
+        var outcome = w.rbac.assign(new AssignRoleCommand(STAFF, target, "NOTIFICATION_ADMIN", Map.of(), admin));
+        assertThat(outcome.pendingRequestId()).isNotNull();
+        assertThat(w.rbacRepository.find(target, NOTIFICATION_ADMIN.id())).isEmpty();
+    }
+
+    @Test
+    void yeu_cau_cu_van_duyet_duoc_khi_tat_co() {
+        var outcome = w.rbac.assign(new AssignRoleCommand(STAFF, target, "NOTIFICATION_ADMIN", Map.of(), admin));
+        fourEyes(false);
+        w.rbac.approve(outcome.pendingRequestId(), approver);
+        assertThat(roleOf(target, NOTIFICATION_ADMIN).status()).isEqualTo(AssignmentStatus.PENDING_MFA);
+    }
+
     // ---- lý do gán (spec 5.6)
 
     @Test

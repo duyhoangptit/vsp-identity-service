@@ -65,6 +65,25 @@ class YamlPolicyParserTest {
     }
 
     @Test
+    void four_eyes_mac_dinh_true() {
+        assertThat(parser.parse("roles:\n  mfaSetupDeadline: 7d\n", 1, TenantPolicy.defaults("STAFF")).roles()
+                .fourEyesApproval()).isTrue();
+        assertThat(TenantPolicy.defaults("STAFF").roles().fourEyesApproval()).isTrue();
+    }
+
+    @Test
+    void four_eyes_false_doc_duoc() {
+        assertThat(parser.parse("roles:\n  fourEyesApproval: false\n", 1, TenantPolicy.defaults("STAFF")).roles()
+                .fourEyesApproval()).isFalse();
+    }
+
+    @Test
+    void four_eyes_sai_kieu_bao_loi() {
+        assertThatThrownBy(() -> parser.parse("roles:\n  fourEyesApproval: \"x\"\n", 1, TenantPolicy.defaults("STAFF")))
+                .isInstanceOf(vn.hsr.ticket.identity.policy.domain.PolicyFormatException.class);
+    }
+
+    @Test
     void yaml_rong_la_bo_mac_dinh() {
         TenantPolicy base = TenantPolicy.defaults("CUSTOMER");
 

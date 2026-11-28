@@ -61,6 +61,7 @@ public class RbacService implements RbacApi {
     private final RbacRepository repository;
     private final ApplicationRepository applications;
     private final TenantApi tenants;
+    private final vn.hsr.ticket.identity.policy.api.PolicyApi policies;
     private final SessionApi sessions;
     private final AccountApi accounts;
     private final OutboxPort outbox;
@@ -68,8 +69,9 @@ public class RbacService implements RbacApi {
     private final Clock clock;
 
     public RbacService(RoleRepository roles, RbacRepository repository, ApplicationRepository applications,
-                       TenantApi tenants, SessionApi sessions, AccountApi accounts, OutboxPort outbox,
-                       UnitOfWorkPort unitOfWork, Clock clock) {
+                       TenantApi tenants, vn.hsr.ticket.identity.policy.api.PolicyApi policies, SessionApi sessions,
+                       AccountApi accounts, OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock) {
+        this.policies = policies;
         this.roles = roles;
         this.repository = repository;
         this.applications = applications;
@@ -100,8 +102,22 @@ public class RbacService implements RbacApi {
             validateApplicationsScope(scope.get(AppAccessApi.SCOPE_KEY));
         }
         String reason = normalizeReason(command.reason());
+        boolean fourEyes = policies.forTenantCode(command.tenantCode()).roles().fourEyesApproval();
         return unitOfWork.execute(() -> {
             var now = clock.instant();
+            if (role.sensitive() && !fourEyes) {
+                // Duyệt chéo đang tắt (policy): người gán đóng vai người duyệt, vẫn bắt buộc MFA như nhánh approve.
+                if (!hasMfaSession(command.userId())) {
+                    UserRole pending = new UserRole(command.userId(), role.id(), scope,
+                            AssignmentStatus.PENDING_APPROVAL, null, command.requestedBy(), GrantSource.ADMIN, null,
+                            reason);
+                    pending.awaitMfa(now);
+                    repository.save(pending);
+                    return new AssignmentOutcome(false, null);
+                }
+                activate(command.userId(), role, scope, command.requestedBy(), GrantSource.ADMIN, reason);
+                return new AssignmentOutcome(true, null);
+            }
             if (role.sensitive()) {
                 var request = repository.save(new RoleAssignmentRequest(Ulid.next(clock), command.userId(),
                         role.id(), command.requestedBy(), scope, now, reason));

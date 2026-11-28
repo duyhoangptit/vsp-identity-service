@@ -99,7 +99,7 @@ public final class Wiring {
                 uow, clock);
         deviceKeyAuth = new DeviceKeyAuthService(deviceService, accounts, sessions, tokens, tenants, devices, limiter,
                 outbox, uow, clock);
-        rbac = new RbacService(roleRepository, rbacRepository, applicationRepository, tenants, sessions, accounts,
+        rbac = new RbacService(roleRepository, rbacRepository, applicationRepository, tenants, policies, sessions, accounts,
                 outbox, uow, clock);
         appAccess = new AppAccessService(roleRepository, rbacRepository, applicationRepository, tenants);
     }

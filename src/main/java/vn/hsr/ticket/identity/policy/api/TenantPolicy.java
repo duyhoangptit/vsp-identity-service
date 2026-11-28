@@ -52,8 +52,12 @@ public record TenantPolicy(int version, Session session, Mfa mfa, StepUp stepUp,
     public record StepUp(Duration maxAge) {
     }
 
-    /** {@code roles.mfaSetupDeadline}: hạn để vai trò nhạy cảm đã duyệt có phiên MFA, quá thì khoá. */
-    public record Roles(Duration mfaSetupDeadline) {
+    /**
+     * {@code roles.mfaSetupDeadline}: hạn để vai trò nhạy cảm đã duyệt có phiên MFA, quá thì khoá.
+     * {@code roles.fourEyesApproval}: gán vai trò nhạy cảm cần người thứ hai duyệt; {@code false} thì người gán áp dụng
+     * ngay (vẫn cần MFA). Thiếu trường thì {@code true}.
+     */
+    public record Roles(Duration mfaSetupDeadline, boolean fourEyesApproval) {
     }
 
     /** {@code sso.requireAmr}: id_token phải chứa đủ các giá trị này; {@code sso.jitProvision}: tự tạo tài khoản. */
@@ -74,7 +78,7 @@ public record TenantPolicy(int version, Session session, Mfa mfa, StepUp stepUp,
                 staff ? new Session(3, Duration.ofMinutes(30), Duration.ofHours(8)) : new Session(5, null, null),
                 new Mfa(staff ? Set.of() : Set.of(TRIGGER_NEW_DEVICE)),
                 new StepUp(Duration.ofMinutes(10)),
-                new Roles(Duration.ofDays(7)),
+                new Roles(Duration.ofDays(7), true),
                 new Sso(List.of("mfa"), true),
                 Map.of());
     }
