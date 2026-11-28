@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -48,15 +49,18 @@ public class AdminRbacController {
     private final RbacApi rbac;
     private final AppAccessApi appAccess;
     private final AdminPermissionGuard guard;
+    private final vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefs;
     private final String staffTenant;
     private final Duration recertifyEvery;
 
     public AdminRbacController(RbacApi rbac, AppAccessApi appAccess, AdminPermissionGuard guard,
+                               vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefs,
                                @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
                                @Value("${identity.jobs.recertify-reminder.every:180d}") Duration recertifyEvery) {
         this.rbac = rbac;
         this.appAccess = appAccess;
         this.guard = guard;
+        this.staffRefs = staffRefs;
         this.staffTenant = staffTenant;
         this.recertifyEvery = recertifyEvery;
     }
@@ -112,15 +116,44 @@ public class AdminRbacController {
         return new SimulateResponse(body.permission(), rbac.permissionsOf(userId).contains(body.permission()));
     }
 
+    /**
+     * {@code status=PENDING} (mặc định): hàng chờ của người duyệt, không giới hạn số dòng, chỉ application người gọi duyệt
+     * được. Trạng thái khác: lịch sử, cần một trong bốn quyền gán/duyệt, chỉ application người gọi gán hoặc duyệt được,
+     * {@code limit} 1..500 (mặc định 100). Kèm mã và tên nhân viên nên không cache.
+     */
     @GetMapping("/role-assignments")
-    public List<AssignmentRequestView> pending(@AuthenticationPrincipal Jwt jwt,
-                                               @RequestParam(value = "status", defaultValue = "PENDING") String status) {
-        UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
-        if (!"PENDING".equals(status)) {
-            throw new DomainException(IdentityError.VALIDATION_FAILED);
+    public ResponseEntity<List<AssignmentRequestResponse>> requests(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(value = "status", defaultValue = "PENDING") String status,
+            @RequestParam(value = "userId", required = false) UUID userId,
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        Set<String> visible;
+        if ("PENDING".equals(status)) {
+            UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+            visible = appAccess.applications(caller, Action.APPROVE);
+        } else {
+            UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_GRANT, AppAccessApi.APP_GRANT,
+                    AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
+            visible = new HashSet<>(appAccess.applications(caller, Action.GRANT));
+            visible.addAll(appAccess.applications(caller, Action.APPROVE));
         }
-        Set<String> approvable = appAccess.applications(caller, Action.APPROVE);
-        return rbac.pendingRequests(staffTenant).stream().filter(q -> approvable.contains(q.application())).toList();
+        List<AssignmentRequestView> rows = rbac.requests(staffTenant,
+                        new vn.hsr.ticket.identity.rbac.api.RequestQuery(status, userId, limit)).stream()
+                .filter(q -> visible.contains(q.application())).toList();
+        Set<UUID> ids = new HashSet<>();
+        rows.forEach(q -> {
+            ids.add(q.userId());
+            ids.add(q.requestedBy());
+            if (q.approverId() != null) {
+                ids.add(q.approverId());
+            }
+        });
+        var refs = staffRefs.refs(ids);
+        return noStore(rows.stream().map(q -> AssignmentRequestResponse.of(q, refs)).toList());
+    }
+
+    private static <T> ResponseEntity<T> noStore(T body) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(body);
     }
 
     @PostMapping("/role-assignments/{id}/approve")
@@ -141,11 +174,25 @@ public class AdminRbacController {
 
     /** Vai trò nhạy cảm quá hạn rà soát (BR-242), cũ nhất trước, tối đa 500 dòng. */
     @GetMapping("/role-recertifications")
-    public List<RecertificationDueView> recertificationDue(@AuthenticationPrincipal Jwt jwt) {
+    public ResponseEntity<List<RecertificationResponse>> recertificationDue(@AuthenticationPrincipal Jwt jwt) {
         UUID caller = guard.requireAny(jwt, AppAccessApi.GLOBAL_APPROVE, AppAccessApi.APP_APPROVE);
         Set<String> approvable = appAccess.applications(caller, Action.APPROVE);
-        return rbac.recertificationDue(staffTenant, recertifyEvery, 500).stream()
+        List<RecertificationDueView> rows = rbac.recertificationDue(staffTenant, recertifyEvery, 500).stream()
                 .filter(d -> approvable.contains(d.application())).toList();
+        if (rows.isEmpty()) {
+            return noStore(List.of());
+        }
+        Map<String, String> names = new java.util.HashMap<>();
+        rbac.listRoles(staffTenant).forEach(r -> names.put(r.code(), r.nameVi()));
+        Set<UUID> ids = new HashSet<>();
+        rows.forEach(d -> {
+            ids.add(d.userId());
+            if (d.grantedByUserId() != null) {
+                ids.add(d.grantedByUserId());
+            }
+        });
+        var refs = staffRefs.refs(ids);
+        return noStore(rows.stream().map(d -> RecertificationResponse.of(d, refs, names.get(d.roleCode()))).toList());
     }
 
     /** Xác nhận vai trò vẫn cần thiết; không tự rà soát quyền của chính mình. */

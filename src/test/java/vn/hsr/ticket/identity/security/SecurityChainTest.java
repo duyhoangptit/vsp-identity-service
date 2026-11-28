@@ -176,6 +176,8 @@ class SecurityChainTest {
     vn.hsr.ticket.identity.policy.api.PolicyAdminApi policyAdmin;
     @MockitoBean
     vn.hsr.ticket.identity.token.api.SigningKeyAdminApi signingKeys;
+    @MockitoBean
+    vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefs;
 
     private final UUID uid = UUID.randomUUID();
     private final UUID sid = UUID.randomUUID();
@@ -1043,11 +1045,115 @@ class SecurityChainTest {
         verify(directory, never()).provision(any());
     }
 
+    private static vn.hsr.ticket.identity.shared.port.StaffRefPort.StaffRef ref(UUID id, String code, String name) {
+        return new vn.hsr.ticket.identity.shared.port.StaffRefPort.StaffRef(id, code, name);
+    }
+
+    private AssignmentRequestView decided(UUID user, UUID requester, UUID approver, String app, String status) {
+        Instant now = Instant.now();
+        return new AssignmentRequestView(UUID.randomUUID(), user, "NOTIFICATION_ADMIN", Map.of(), requester, now, app,
+                status, "Quản trị Notification", true, "Phụ trách SMS", approver, now);
+    }
+
+    @Test
+    void hang_cho_tra_ten_nhan_vien_va_no_store() throws Exception {
+        grant(AppAccessApi.GLOBAL_APPROVE);
+        UUID user = UUID.randomUUID();
+        UUID requester = UUID.randomUUID();
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(Set.of("notification"));
+        when(rbac.requests(eq("ticket-staff"), any())).thenReturn(List.of(decided(user, requester, null, "notification",
+                "PENDING")));
+        when(staffRefs.refs(any())).thenReturn(Map.of(user, ref(user, "NV001", "Nguyễn Văn A"),
+                requester, ref(requester, "NV002", "Trần B")));
+
+        mvc.perform(get("/api/v1/admin/role-assignments").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$[0].user.displayName").value("Nguyễn Văn A"))
+                .andExpect(jsonPath("$[0].requester.employeeCode").value("NV002"))
+                .andExpect(jsonPath("$[0].requestedBy").value(requester.toString()))
+                .andExpect(jsonPath("$[0].userId").value(user.toString()))
+                .andExpect(jsonPath("$[0].roleNameVi").value("Quản trị Notification"))
+                .andExpect(jsonPath("$[0].reason").value("Phụ trách SMS"))
+                .andExpect(jsonPath("$[0].approver").doesNotExist());
+        verify(staffRefs, org.mockito.Mockito.times(1)).refs(any());
+        verify(rbac).requests(eq("ticket-staff"), eq(new vn.hsr.ticket.identity.rbac.api.RequestQuery("PENDING", null, null)));
+    }
+
+    @Test
+    void user_admin_xem_lich_su_khong_xem_hang_cho() throws Exception {
+        grant(AppAccessApi.GLOBAL_GRANT);
+        UUID target = UUID.randomUUID();
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(Set.of("notification"));
+        when(rbac.requests(eq("ticket-staff"), any())).thenReturn(List.of(
+                decided(target, uid, UUID.randomUUID(), "notification", "APPROVED")));
+
+        mvc.perform(get("/api/v1/admin/role-assignments?status=APPROVED&userId=" + target + "&limit=20")
+                        .header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("APPROVED"));
+        verify(rbac).requests("ticket-staff", new vn.hsr.ticket.identity.rbac.api.RequestQuery("APPROVED", target, 20));
+        mvc.perform(get("/api/v1/admin/role-assignments?status=PENDING").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/role-assignments").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void lich_su_chi_tra_app_nguoi_goi_gan_hoac_duyet() throws Exception {
+        grant(AppAccessApi.APP_GRANT, AppAccessApi.APP_APPROVE);
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(Set.of("notification"));
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(Set.of("file"));
+        when(rbac.requests(eq("ticket-staff"), any())).thenReturn(List.of(
+                decided(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "notification", "REJECTED"),
+                decided(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "file", "REJECTED"),
+                decided(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "ticket", "REJECTED")));
+
+        mvc.perform(get("/api/v1/admin/role-assignments?status=REJECTED").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test
+    void ra_soat_tra_ten_va_nguoi_cap() throws Exception {
+        grant(AppAccessApi.GLOBAL_APPROVE);
+        UUID user = UUID.randomUUID();
+        UUID granter = UUID.randomUUID();
+        Instant now = Instant.now();
+        when(appAccess.applications(uid, AppAccessApi.Action.APPROVE)).thenReturn(Set.of("notification"));
+        when(rbac.recertificationDue(eq("ticket-staff"), any(), anyInt())).thenReturn(List.of(
+                new RecertificationDueView(user, "NOTIFICATION_ADMIN", Map.of(), now, now, "notification", now, granter)));
+        when(rbac.listRoles("ticket-staff")).thenReturn(List.of(new RoleView("NOTIFICATION_ADMIN", true, List.of(),
+                Set.of(), "notification", "Quản trị Notification", Map.of())));
+        when(staffRefs.refs(any())).thenReturn(Map.of(user, ref(user, "NV001", "A"), granter, ref(granter, "NV009", "B")));
+
+        mvc.perform(get("/api/v1/admin/role-recertifications").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$[0].user.employeeCode").value("NV001"))
+                .andExpect(jsonPath("$[0].grantedBy.displayName").value("B"))
+                .andExpect(jsonPath("$[0].roleNameVi").value("Quản trị Notification"))
+                .andExpect(jsonPath("$[0].lastReviewedAt").exists());
+    }
+
+    @Test
+    void ma_tran_tra_name_vi_va_mo_ta() throws Exception {
+        grant(AppAccessApi.GLOBAL_GRANT);
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(Set.of("ticket"));
+        when(rbac.listRoles("ticket-staff")).thenReturn(List.of(new RoleView("OPS_STAFF", false, List.of(),
+                Set.of("ticket.booking.view"), "ticket", "Nhân viên điều hành",
+                Map.of("ticket.booking.view", "Xem đặt chỗ"))));
+        mvc.perform(get("/api/v1/admin/role-matrix").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].nameVi").value("Nhân viên điều hành"))
+                .andExpect(jsonPath("$[0].permissionDescriptions['ticket.booking.view']").value("Xem đặt chỗ"))
+                .andExpect(jsonPath("$[0].permissions[0]").value("ticket.booking.view"));
+    }
+
     @Test
     void hang_cho_duyet_loc_theo_application() throws Exception {
         grant(AppAccessApi.APP_APPROVE);
         Instant now = Instant.now();
-        when(rbac.pendingRequests("ticket-staff")).thenReturn(List.of(
+        when(rbac.requests(eq("ticket-staff"), any())).thenReturn(List.of(
                 new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "NOTIFICATION_ADMIN",
                         Map.of(), UUID.randomUUID(), now, "notification"),
                 new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "TICKET_ADMIN",
@@ -1073,7 +1179,7 @@ class SecurityChainTest {
     void nguoi_duyet_toan_cuc_thay_hang_cho_cua_moi_application() throws Exception {
         grant(AppAccessApi.GLOBAL_APPROVE);
         Instant now = Instant.now();
-        when(rbac.pendingRequests("ticket-staff")).thenReturn(List.of(
+        when(rbac.requests(eq("ticket-staff"), any())).thenReturn(List.of(
                 new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "NOTIFICATION_ADMIN", Map.of(),
                         UUID.randomUUID(), now, "notification"),
                 new AssignmentRequestView(UUID.randomUUID(), UUID.randomUUID(), "FILE_VIEWER", Map.of(),
