@@ -46,4 +46,7 @@ public interface RbacRepository {
      * tăng, trạng thái khác sắp {@code decided_at} giảm. {@code limit <= 0}: không giới hạn.
      */
     List<RoleAssignmentRequest> findRequests(int tenantId, RoleAssignmentRequest.Status status, UUID userId, int limit);
+
+    /** Người dùng có ít nhất một dòng {@code user_role} ACTIVE thuộc các vai trò {@code roleIds}. */
+    java.util.Set<UUID> findActiveUserIds(java.util.Set<Integer> roleIds);
 }

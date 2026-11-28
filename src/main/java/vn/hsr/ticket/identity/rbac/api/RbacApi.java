@@ -85,6 +85,12 @@ public interface RbacApi {
      */
     List<AssignmentRequestView> requests(String tenantCode, RequestQuery query);
 
+    /**
+     * Người dùng có vai trò ACTIVE khớp {@code roleCode} (null: mọi mã) và thuộc application {@code application} (null:
+     * mọi app); vai trò lưu trữ không tính. Cả hai null thì mọi người có ít nhất một vai trò ACTIVE.
+     */
+    Set<UUID> activeHolders(String tenantCode, String roleCode, String application);
+
     /** Vai trò chưa thu hồi của người dùng (mọi trạng thái trừ REVOKED), sắp theo application rồi mã vai trò. */
     List<UserRoleView> rolesOf(UUID userId);
 

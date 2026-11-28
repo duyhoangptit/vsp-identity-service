@@ -24,6 +24,9 @@ public interface AccountApi {
 
     Optional<AccountView> findById(UUID userId);
 
+    /** Id các tài khoản của realm {@code tenantCode} ở trạng thái {@code status} (PENDING, ACTIVE, LOCKED, DISABLED). */
+    java.util.Set<UUID> idsByStatus(String tenantCode, String status);
+
     /** Như {@link #findById} kèm lý do vô hiệu, lần đăng nhập gần nhất, lúc tạo (màn chi tiết nhân viên). */
     Optional<AccountDetailView> detail(UUID userId);
 

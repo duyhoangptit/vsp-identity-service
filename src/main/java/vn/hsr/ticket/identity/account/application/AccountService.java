@@ -154,6 +154,11 @@ public class AccountService implements AccountApi {
     }
 
     @Override
+    public java.util.Set<UUID> idsByStatus(String tenantCode, String status) {
+        return repository.findIdsByStatus(tenants.requireByCode(tenantCode).id(), status);
+    }
+
+    @Override
     public Optional<vn.hsr.ticket.identity.account.api.AccountDetailView> detail(UUID userId) {
         return repository.findById(userId).map(a -> new vn.hsr.ticket.identity.account.api.AccountDetailView(a.id(),
                 a.tenantId(), a.status().name(), a.disabledReason(), a.lastLoginAt(), a.createdAt()));

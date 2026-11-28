@@ -203,6 +203,17 @@ public class RbacService implements RbacApi {
     }
 
     @Override
+    public Set<UUID> activeHolders(String tenantCode, String roleCode, String application) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        Set<Integer> ids = new HashSet<>();
+        roles.findAllByTenant(tenant.id()).stream().filter(r -> !r.archived())
+                .filter(r -> roleCode == null || r.code().equals(roleCode))
+                .filter(r -> application == null || r.application().equals(application))
+                .forEach(r -> ids.add(r.id()));
+        return ids.isEmpty() ? Set.of() : repository.findActiveUserIds(ids);
+    }
+
+    @Override
     public List<vn.hsr.ticket.identity.rbac.api.UserRoleView> rolesOf(UUID userId) {
         List<vn.hsr.ticket.identity.rbac.api.UserRoleView> result = new ArrayList<>();
         for (UserRole r : repository.findNotRevokedByUser(userId)) {

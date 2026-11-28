@@ -11,6 +11,9 @@ public interface UserAccountRepository {
 
     Optional<UserAccount> findById(UUID id);
 
+    /** Id các tài khoản của realm ở trạng thái {@code status} (lọc danh bạ nhân viên). */
+    java.util.Set<UUID> findIdsByStatus(int tenantId, String status);
+
     Optional<UserAccount> findByIdentifier(int tenantId, IdentifierType type, byte[] valueHash);
 
     /**

@@ -144,6 +144,16 @@ public class JdbcRbacRepository implements RbacRepository {
                 .query((rs, n) -> mapRequest(rs)).list();
     }
 
+    @Override
+    public java.util.Set<UUID> findActiveUserIds(java.util.Set<Integer> roleIds) {
+        if (roleIds.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return new java.util.HashSet<>(jdbc.sql("""
+                SELECT DISTINCT user_id FROM identity.user_role WHERE status = 'ACTIVE' AND role_id = ANY(:ids)""")
+                .param("ids", roleIds.toArray(Integer[]::new)).query(UUID.class).list());
+    }
+
     private UserRole mapRole(ResultSet rs) throws SQLException {
         return new UserRole(rs.getObject("user_id", UUID.class), rs.getInt("role_id"),
                 scope(rs.getString("scope")), AssignmentStatus.valueOf(rs.getString("status")),

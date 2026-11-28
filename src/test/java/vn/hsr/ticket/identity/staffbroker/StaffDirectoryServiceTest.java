@@ -129,4 +129,53 @@ class StaffDirectoryServiceTest {
         assertThatThrownBy(() -> directory.detail(UUID.randomUUID())).isInstanceOfSatisfying(DomainException.class,
                 e -> assertThat(e.error()).isEqualTo(IdentityError.NOT_FOUND));
     }
+
+    // ---- lọc danh bạ (spec 5.9)
+
+    StaffDirectoryApi.StaffFilter filter(String status, String roleCode, String app, Boolean sso) {
+        return new StaffDirectoryApi.StaffFilter(status, roleCode, app, sso);
+    }
+
+    List<String> codes(String q, StaffDirectoryApi.StaffFilter f) {
+        return directory.search(q, f, 0, 50).items().stream().map(StaffDirectoryApi.StaffSummary::employeeCode).toList();
+    }
+
+    @Test
+    void loc_theo_trang_thai_vai_tro_app_va_sso() {
+        UUID admin = staff("NV000", "quan tri");
+        UUID a = staff("NV001", "an van");
+        UUID b = staff("NV002", "binh van");
+        UUID c = staff("NV003", "cuong");
+        role(a, OPS, AssignmentStatus.ACTIVE, GrantSource.ADMIN, admin, null);
+        role(b, OPS, AssignmentStatus.PENDING_MFA, GrantSource.ADMIN, admin, null);
+        role(b, NOTI, AssignmentStatus.ACTIVE, GrantSource.ADMIN, admin, null);
+        w.accounts.disable(c, "NGHI", admin);
+        w.federation.link(STAFF, a, "AUTHENTIK", "https://sso", "sub-a");
+
+        assertThat(codes(null, filter("DISABLED", null, null, null))).containsExactly("NV003");
+        assertThat(codes(null, filter(null, "OPS_STAFF", null, null))).containsExactly("NV001");
+        assertThat(codes(null, filter(null, null, "notification", null))).containsExactly("NV002");
+        assertThat(codes(null, filter(null, null, "ticket", null))).containsExactly("NV001");
+        assertThat(codes(null, filter(null, null, null, true))).containsExactly("NV001");
+        assertThat(codes(null, filter(null, null, null, false))).containsExactlyInAnyOrder("NV000", "NV002", "NV003");
+        assertThat(codes("van", filter("ACTIVE", null, null, false))).containsExactly("NV002");
+        var page = directory.search(null, filter("ACTIVE", null, null, null), 0, 2);
+        assertThat(page.total()).isEqualTo(3);
+        assertThat(page.items()).hasSize(2);
+    }
+
+    @Test
+    void loc_tap_rong_tra_trang_rong() {
+        staff("NV001", "an");
+        var page = directory.search(null, filter(null, "KHONG_CO", null, null), 0, 20);
+        assertThat(page.items()).isEmpty();
+        assertThat(page.total()).isZero();
+    }
+
+    @Test
+    void trang_thai_la_bi_tu_choi() {
+        assertThatThrownBy(() -> directory.search(null, filter("DELETED", null, null, null), 0, 20))
+                .isInstanceOfSatisfying(DomainException.class,
+                        e -> assertThat(e.error()).isEqualTo(IdentityError.VALIDATION_FAILED));
+    }
 }

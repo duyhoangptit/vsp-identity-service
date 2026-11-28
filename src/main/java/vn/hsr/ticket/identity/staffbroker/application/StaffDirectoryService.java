@@ -1,7 +1,9 @@
 package vn.hsr.ticket.identity.staffbroker.application;
 
 import java.time.Clock;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import vn.hsr.ticket.identity.account.api.AccountApi;
@@ -27,6 +29,7 @@ import vn.hsr.ticket.identity.staffbroker.domain.StaffProfileRepository;
 public class StaffDirectoryService implements StaffDirectoryApi {
 
     static final int MAX_SIZE = 100;
+    static final Set<String> STATUSES = Set.of("PENDING", "ACTIVE", "LOCKED", "DISABLED");
     static final int MAX_NAME = 150;
     static final String PROVIDER = StaffBrokerService.PROVIDER;
 
@@ -58,14 +61,48 @@ public class StaffDirectoryService implements StaffDirectoryApi {
     }
 
     @Override
-    public StaffPage search(String q, int page, int size) {
+    public StaffPage search(String q, StaffFilter filter, int page, int size) {
         if (page < 0 || size < 1 || size > MAX_SIZE) {
             throw new DomainException(IdentityError.VALIDATION_FAILED);
         }
+        StaffFilter f = filter == null ? new StaffFilter(null, null, null, null) : filter;
+        if (f.status() != null && !STATUSES.contains(f.status())) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED, "Trạng thái không hợp lệ");
+        }
         String text = q == null || q.isBlank() ? null : StaffNames.searchForm(q);
         String code = text == null ? null : codeOrNull(q);
-        List<StaffSummary> items = profiles.search(text, code, page * size, size).stream().map(this::summary).toList();
-        return new StaffPage(items, profiles.count(text, code), page, size);
+        // Mỗi module trả tập id qua api (không join chéo bảng); giao các tập rồi lọc trên staff_profile.
+        Set<UUID> include = null;
+        if (f.status() != null) {
+            include = intersect(include, accounts.idsByStatus(staffTenant, f.status()));
+        }
+        if (f.roleCode() != null || f.app() != null) {
+            include = intersect(include, rbac.activeHolders(staffTenant, f.roleCode(), f.app()));
+        }
+        Set<UUID> exclude = null;
+        if (f.ssoLinked() != null) {
+            Set<UUID> linked = new HashSet<>();
+            federation.listLinks(staffTenant, PROVIDER).forEach(l -> linked.add(l.userId()));
+            if (f.ssoLinked()) {
+                include = intersect(include, linked);
+            } else {
+                exclude = linked;
+            }
+        }
+        if (include != null && include.isEmpty()) {
+            return new StaffPage(List.of(), 0, page, size);
+        }
+        List<StaffSummary> items = profiles.search(text, code, include, exclude, page * size, size).stream()
+                .map(this::summary).toList();
+        return new StaffPage(items, profiles.count(text, code, include, exclude), page, size);
+    }
+
+    private static Set<UUID> intersect(Set<UUID> current, Set<UUID> next) {
+        if (current == null) {
+            return new HashSet<>(next);
+        }
+        current.retainAll(next);
+        return current;
     }
 
     @Override

@@ -293,5 +293,8 @@ class SessionAndRoleJdbcIntegrationTest {
         assertThat(repo.findNotRevokedByUser(user)).extracting(UserRole::roleId)
                 .containsExactlyInAnyOrder(roleId("OPS_STAFF"), roleId("PRICING_MANAGER"));
         assertThat(repo.find(user, roleId("OPS_STAFF")).orElseThrow().grantReason()).isEqualTo("ca sáng");
+        assertThat(repo.findActiveUserIds(java.util.Set.of(roleId("OPS_STAFF"), roleId("AUDITOR")))).contains(user);
+        assertThat(repo.findActiveUserIds(java.util.Set.of(roleId("PRICING_MANAGER")))).doesNotContain(user);
+        assertThat(repo.findActiveUserIds(java.util.Set.of())).isEmpty();
     }
 }

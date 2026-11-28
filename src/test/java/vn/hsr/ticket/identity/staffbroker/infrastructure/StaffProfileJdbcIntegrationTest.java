@@ -109,4 +109,19 @@ class StaffProfileJdbcIntegrationTest {
         assertThat(refs.refs(List.of())).isEmpty();
         assertThat(refs.ref(null)).isNull();
     }
+
+    @Test
+    void search_include_exclude() {
+        var repo = new JdbcStaffProfileRepository(jdbc);
+        UUID x = staff(repo, "INC01", "zzinc one");
+        UUID y = staff(repo, "INC02", "zzinc two");
+        staff(repo, "INC03", "zzinc three");
+
+        assertThat(repo.search("zzinc", null, java.util.Set.of(x, y), null, 0, 10)).extracting(StaffProfile::userId)
+                .containsExactly(x, y);
+        assertThat(repo.count("zzinc", null, java.util.Set.of(x, y), java.util.Set.of(y))).isEqualTo(1);
+        assertThat(repo.search("zzinc", null, null, java.util.Set.of(x), 0, 10)).extracting(StaffProfile::employeeCode)
+                .containsExactly("INC03", "INC02");
+        assertThat(repo.count("zzinc", null, null, null)).isEqualTo(3);
+    }
 }

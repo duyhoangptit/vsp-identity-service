@@ -326,6 +326,12 @@ public final class Fakes {
         private final Map<UUID, UserAccount> byId = new HashMap<>();
 
         @Override
+        public java.util.Set<UUID> findIdsByStatus(int tenantId, String status) {
+            return byId.values().stream().filter(a -> a.tenantId() == tenantId && a.status().name().equals(status))
+                    .map(UserAccount::id).collect(java.util.stream.Collectors.toSet());
+        }
+
+        @Override
         public Runnable snapshot() {
             // Sao chép sâu: UserAccount đổi tại chỗ (anonymize), chụp tham chiếu thì rollback không khôi phục được.
             Map<UUID, UserAccount> copy = new HashMap<>();
@@ -1058,13 +1064,16 @@ public final class Fakes {
         }
 
         @Override
-        public List<StaffProfile> search(String text, String code, int offset, int limit) {
-            return matching(text, code).skip(offset).limit(limit).toList();
+        public List<StaffProfile> search(String text, String code, java.util.Set<UUID> include,
+                                         java.util.Set<UUID> exclude, int offset, int limit) {
+            return matching(text, code).filter(r -> include == null || include.contains(r.userId()))
+                    .filter(r -> exclude == null || !exclude.contains(r.userId())).skip(offset).limit(limit).toList();
         }
 
         @Override
-        public long count(String text, String code) {
-            return matching(text, code).count();
+        public long count(String text, String code, java.util.Set<UUID> include, java.util.Set<UUID> exclude) {
+            return matching(text, code).filter(r -> include == null || include.contains(r.userId()))
+                    .filter(r -> exclude == null || !exclude.contains(r.userId())).count();
         }
 
         private java.util.stream.Stream<StaffProfile> matching(String text, String code) {
@@ -1201,6 +1210,12 @@ public final class Fakes {
                     .filter(r -> roles.findById(r.roleId()).map(x -> x.sensitive() && x.tenantId() == tenantId)
                             .orElse(false))
                     .sorted(java.util.Comparator.comparing(UserRole::reviewedAt)).limit(limit).toList();
+        }
+
+        @Override
+        public java.util.Set<UUID> findActiveUserIds(java.util.Set<Integer> roleIds) {
+            return userRoles.stream().filter(r -> r.status() == AssignmentStatus.ACTIVE && roleIds.contains(r.roleId()))
+                    .map(UserRole::userId).collect(java.util.stream.Collectors.toSet());
         }
 
         @Override

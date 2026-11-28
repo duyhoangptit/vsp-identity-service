@@ -62,17 +62,34 @@ public class JdbcStaffProfileRepository implements StaffProfileRepository {
     }
 
     @Override
-    public List<StaffProfile> search(String text, String code, int offset, int limit) {
-        return jdbc.sql("SELECT * FROM identity.staff_profile WHERE " + MATCH
+    public List<StaffProfile> search(String text, String code, java.util.Set<UUID> include,
+                                     java.util.Set<UUID> exclude, int offset, int limit) {
+        if (include != null && include.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("SELECT * FROM identity.staff_profile WHERE (" + MATCH + ")" + IDS
                         + " ORDER BY display_name_search, user_id LIMIT :limit OFFSET :offset")
-                .param("text", escape(text)).param("code", code).param("limit", limit).param("offset", offset)
-                .query((rs, n) -> map(rs)).list();
+                .param("text", escape(text)).param("code", code).param("inc", ids(include)).param("exc", ids(exclude))
+                .param("limit", limit).param("offset", offset).query((rs, n) -> map(rs)).list();
     }
 
     @Override
-    public long count(String text, String code) {
-        return jdbc.sql("SELECT count(*) FROM identity.staff_profile WHERE " + MATCH)
-                .param("text", escape(text)).param("code", code).query(Long.class).single();
+    public long count(String text, String code, java.util.Set<UUID> include, java.util.Set<UUID> exclude) {
+        if (include != null && include.isEmpty()) {
+            return 0;
+        }
+        return jdbc.sql("SELECT count(*) FROM identity.staff_profile WHERE (" + MATCH + ")" + IDS)
+                .param("text", escape(text)).param("code", code).param("inc", ids(include)).param("exc", ids(exclude))
+                .query(Long.class).single();
+    }
+
+    /** Tập id lọc thêm (từ api của module khác): null là không lọc. */
+    private static final String IDS = """
+             AND (CAST(:inc AS uuid[]) IS NULL OR user_id = ANY(CAST(:inc AS uuid[])))
+             AND (CAST(:exc AS uuid[]) IS NULL OR NOT (user_id = ANY(CAST(:exc AS uuid[]))))""";
+
+    private static UUID[] ids(java.util.Set<UUID> ids) {
+        return ids == null ? null : ids.toArray(UUID[]::new);
     }
 
     /** Ký tự đại diện của LIKE trong chuỗi tìm được coi là ký tự thường. */

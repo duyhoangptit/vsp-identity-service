@@ -15,7 +15,23 @@ import java.util.UUID;
 public interface StaffDirectoryApi {
 
     /** Tìm theo tên (không phân biệt dấu, chứa chuỗi) hoặc đúng mã nhân viên; {@code q} rỗng thì liệt kê tất cả. */
-    StaffPage search(String q, int page, int size);
+    default StaffPage search(String q, int page, int size) {
+        return search(q, new StaffFilter(null, null, null, null), page, size);
+    }
+
+    /**
+     * Như {@link #search(String, int, int)} kèm bộ lọc (AND với nhau và với {@code q}).
+     *
+     * @throws vn.hsr.ticket.identity.shared.kernel.DomainException VALIDATION_FAILED nếu trạng thái lạ hoặc trang sai
+     */
+    StaffPage search(String q, StaffFilter filter, int page, int size);
+
+    /**
+     * {@code status}: PENDING, ACTIVE, LOCKED, DISABLED. {@code roleCode}: có vai trò này ở trạng thái ACTIVE.
+     * {@code app}: có vai trò ACTIVE thuộc application này. {@code ssoLinked}: đã/chưa liên kết SSO. Null là không lọc.
+     */
+    record StaffFilter(String status, String roleCode, String app, Boolean ssoLinked) {
+    }
 
     /**
      * Tạo trước tài khoản nhân viên (PENDING) để gán vai trò trước lần SSO đầu; lần SSO đầu có cùng mã nhân viên sẽ gắn

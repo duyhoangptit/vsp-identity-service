@@ -20,7 +20,20 @@ public interface StaffProfileRepository {
      * Hồ sơ có tên (dạng tìm kiếm) chứa {@code text} hoặc mã nhân viên bằng {@code code}; cả hai null thì lấy tất cả.
      * Sắp theo tên.
      */
-    List<StaffProfile> search(String text, String code, int offset, int limit);
+    default List<StaffProfile> search(String text, String code, int offset, int limit) {
+        return search(text, code, null, null, offset, limit);
+    }
 
-    long count(String text, String code);
+    default long count(String text, String code) {
+        return count(text, code, null, null);
+    }
+
+    /**
+     * Như {@link #search(String, String, int, int)} và chỉ trong {@code include} (null: không giới hạn), bỏ
+     * {@code exclude} (null: không bỏ). Tập rỗng ở {@code include} trả rỗng.
+     */
+    List<StaffProfile> search(String text, String code, java.util.Set<UUID> include, java.util.Set<UUID> exclude,
+                              int offset, int limit);
+
+    long count(String text, String code, java.util.Set<UUID> include, java.util.Set<UUID> exclude);
 }

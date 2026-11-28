@@ -42,9 +42,14 @@ public class AdminStaffController {
     public ResponseEntity<StaffPage> search(@AuthenticationPrincipal Jwt jwt,
                                             @RequestParam(value = "q", required = false) String q,
                                             @RequestParam(value = "page", defaultValue = "0") int page,
-                                            @RequestParam(value = "size", defaultValue = "20") int size) {
+                                            @RequestParam(value = "size", defaultValue = "20") int size,
+                                            @RequestParam(value = "status", required = false) String status,
+                                            @RequestParam(value = "roleCode", required = false) String roleCode,
+                                            @RequestParam(value = "app", required = false) String app,
+                                            @RequestParam(value = "ssoLinked", required = false) Boolean ssoLinked) {
         guard.requireAny(jwt, AdminPermissionGuard.USER_MANAGE, AppAccessApi.STAFF_VIEW);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(directory.search(q, page, size));
+        var filter = new StaffDirectoryApi.StaffFilter(status, roleCode, app, ssoLinked);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(directory.search(q, filter, page, size));
     }
 
     /** Chi tiết nhân viên: cần {@code identity.user.manage}, chỉ realm nhân viên, không cache (có tên đã giải mã). */

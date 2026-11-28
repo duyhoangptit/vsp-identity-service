@@ -1034,7 +1034,7 @@ class SecurityChainTest {
     @Test
     void staff_view_tim_duoc_nhan_vien_nhung_khong_tao_duoc() throws Exception {
         grant(AppAccessApi.STAFF_VIEW);
-        when(directory.search(any(), anyInt(), anyInt()))
+        when(directory.search(any(), any(), anyInt(), anyInt()))
                 .thenReturn(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage(List.of(), 0, 0, 20));
 
         mvc.perform(get("/api/v1/admin/users?q=van").header("Authorization", bearer(valid())))
@@ -1260,6 +1260,18 @@ class SecurityChainTest {
     }
 
     @Test
+    void danh_ba_nhan_tham_so_loc() throws Exception {
+        grant("identity.user.manage");
+        when(directory.search(any(), any(), anyInt(), anyInt()))
+                .thenReturn(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage(List.of(), 0, 0, 20));
+        mvc.perform(get("/api/v1/admin/users?q=van&status=ACTIVE&roleCode=X&ssoLinked=false")
+                .header("Authorization", bearer(valid()))).andExpect(status().isOk());
+        verify(directory).search(eq("van"),
+                eq(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffFilter("ACTIVE", "X", null, false)),
+                eq(0), eq(20));
+    }
+
+    @Test
     void hang_cho_duyet_loc_theo_application() throws Exception {
         grant(AppAccessApi.APP_APPROVE);
         Instant now = Instant.now();
@@ -1364,7 +1376,8 @@ class SecurityChainTest {
     void tim_nhan_vien_tra_trang_va_khong_cache() throws Exception {
         grant("identity.user.manage");
         UUID staff = UUID.randomUUID();
-        when(directory.search("van", 0, 20)).thenReturn(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage(
+        when(directory.search(eq("van"), eq(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffFilter(
+                null, null, null, null)), eq(0), eq(20))).thenReturn(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffPage(
                 List.of(new vn.hsr.ticket.identity.staffbroker.api.StaffDirectoryApi.StaffSummary(staff, "NV001",
                         "Nguyễn Văn A", "OPS", "ACTIVE", java.util.Set.of("OPS_STAFF"), true)), 1, 0, 20));
 

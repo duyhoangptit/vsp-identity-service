@@ -121,6 +121,10 @@ class RbacServiceTest {
                         && x.status() != vn.hsr.ticket.identity.rbac.domain.AssignmentStatus.REVOKED).toList();
             }
 
+            public java.util.Set<UUID> findActiveUserIds(java.util.Set<Integer> ids) {
+                return java.util.Set.of();
+            }
+
             public List<RoleAssignmentRequest> findRequests(int t, RoleAssignmentRequest.Status s, UUID u, int limit) {
                 return requests.values().stream().filter(q -> q.status() == s && (u == null || q.userId().equals(u)))
                         .sorted(java.util.Comparator.comparing(RoleAssignmentRequest::createdAt)).toList();

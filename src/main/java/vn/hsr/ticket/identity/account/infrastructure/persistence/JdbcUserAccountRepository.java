@@ -66,6 +66,12 @@ public class JdbcUserAccountRepository implements UserAccountRepository {
     }
 
     @Override
+    public java.util.Set<UUID> findIdsByStatus(int tenantId, String status) {
+        return new java.util.HashSet<>(jdbc.sql("SELECT id FROM identity.user_account WHERE tenant_id = :t AND status = :s")
+                .param("t", tenantId).param("s", status).query(UUID.class).list());
+    }
+
+    @Override
     public Optional<UserAccount> findById(UUID id) {
         return jdbc.sql("SELECT * FROM identity.user_account WHERE id = :id").param("id", id)
                 .query((rs, n) -> map(rs)).optional();

@@ -141,6 +141,10 @@ class AppAccessServiceTest {
                 return List.of();
             }
 
+            public java.util.Set<UUID> findActiveUserIds(java.util.Set<Integer> ids) {
+                return java.util.Set.of();
+            }
+
             public List<RoleAssignmentRequest> findRequests(int t, RoleAssignmentRequest.Status s, UUID u, int limit) {
                 return List.of();
             }
