@@ -16,7 +16,7 @@
     <relativePath/>
   </parent>
 
-  <groupId>vn.hsr.ticket</groupId>
+  <groupId>com.vsp</groupId>
   <artifactId>identity-service</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <name>identity-service</name>

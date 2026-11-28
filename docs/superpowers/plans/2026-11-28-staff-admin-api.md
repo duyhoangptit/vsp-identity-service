@@ -10,11 +10,11 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-28-staff-admin-api-design.md`
 
-Viết tắt đường dẫn: `J` = `src/main/java/vn/hsr/ticket/identity`, `T` = `src/test/java/vn/hsr/ticket/identity`, `M` = `src/main/resources/db/migration/identity`.
+Viết tắt đường dẫn: `J` = `src/main/java/com/vsp/identity`, `T` = `src/test/java/com/vsp/identity`, `M` = `src/main/resources/db/migration/identity`.
 
 ## Global Constraints
 
-- Gói `vn.hsr.ticket.identity.<module>.<layer>`; lớp `application` không import Spring/JDBC; bean ghép ở `IdentityBeans` (hoặc `IdentitySecurityConfig` cho guard).
+- Gói `com.vsp.identity.<module>.<layer>`; lớp `application` không import Spring/JDBC; bean ghép ở `IdentityBeans` (hoặc `IdentitySecurityConfig` cho guard).
 - Lỗi: `DomainException(IdentityError.X)`; mã mới duy nhất `IN_USE("IDN-4093", 409, "Dữ liệu đang được sử dụng")`.
 - Mọi ghi + sự kiện trong `UnitOfWorkPort`, sự kiện qua `OutboxPort`; payload không chứa tên/SĐT/email/`reason`.
 - Test tên tiếng Việt không dấu snake_case. Mỗi task chạy `mvn test` (không cần Docker) xanh trước khi commit; task có migration chạy thêm `mvn verify`.

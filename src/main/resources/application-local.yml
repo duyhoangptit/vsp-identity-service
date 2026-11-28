@@ -26,4 +26,4 @@ identity:
     post-login-redirect: http://localhost:5173/auth/callback
 logging:
   level:
-    vn.hsr.ticket.identity: DEBUG
+    com.vsp.identity: DEBUG

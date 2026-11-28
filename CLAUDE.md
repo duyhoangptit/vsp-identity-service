@@ -15,12 +15,12 @@
 - Nexus nội bộ: `platform-bom`/`platform-*` chưa có, các lớp tương đương nằm trong `shared`. Khi có, thay dần và xoá bản cục bộ.
 
 ## A.2 Cấu trúc gói (bắt buộc)
-`vn.hsr.ticket.identity.<module>.<layer>` với layer là `api`, `application`, `domain`, `infrastructure`.
+`com.vsp.identity.<module>.<layer>` với layer là `api`, `application`, `domain`, `infrastructure`.
 - `api`: interface use case + DTO/command/payload công khai. Module khác chỉ được dùng gói này.
 - `application`: cài đặt use case (`<Verb><Noun>Service`), không import Spring/JDBC/Redis/Nimbus.
 - `domain`: aggregate, value object, repository interface và port (`...Port`). Không phụ thuộc framework.
 - `infrastructure`: adapter (JDBC, Redis, Nimbus, web). Cài đặt port của domain. Controller và DTO web ở `infrastructure/web`.
-- `shared/kernel` (mã lỗi, `Ulid`, `DomainException`, `Topics`) và `shared/port` (cổng dùng chung). Bean được ghép duy nhất ở `IdentityBeans` (gói gốc `vn.hsr.ticket.identity`, để không tạo vòng phụ thuộc module).
+- `shared/kernel` (mã lỗi, `Ulid`, `DomainException`, `Topics`) và `shared/port` (cổng dùng chung). Bean được ghép duy nhất ở `IdentityBeans` (gói gốc `com.vsp.identity`, để không tạo vòng phụ thuộc module).
 - Lớp `application` không gắn annotation Spring; thêm use case mới = viết lớp + khai báo `@Bean` trong `IdentityBeans`.
 
 ## A.3 Quy ước
