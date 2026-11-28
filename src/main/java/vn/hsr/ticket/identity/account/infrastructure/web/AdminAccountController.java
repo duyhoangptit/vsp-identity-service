@@ -38,6 +38,7 @@ public class AdminAccountController {
                         @Valid @RequestBody DisableBody body) {
         UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
         guard.requireStaffTarget(userId);
+        guard.requireNotLastManager(userId);
         accounts.disable(userId, body.reason(), caller);
     }
 

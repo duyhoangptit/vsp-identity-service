@@ -1397,6 +1397,17 @@ class SecurityChainTest {
     }
 
     @Test
+    void vo_hieu_nguoi_quan_tri_cuoi_cung_tra_4093() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        doThrow(new DomainException(IdentityError.IN_USE)).when(rbac).ensureNotLastManager("ticket-staff", target);
+        mvc.perform(post("/api/v1/admin/users/" + target + "/disable").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"X\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDN-4093"));
+        verify(accounts, never()).disable(any(), any(), any());
+    }
+
+    @Test
     void hang_cho_duyet_loc_theo_application() throws Exception {
         grant(AppAccessApi.APP_APPROVE);
         Instant now = Instant.now();

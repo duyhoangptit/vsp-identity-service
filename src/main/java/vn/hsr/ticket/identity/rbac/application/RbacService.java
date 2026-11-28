@@ -206,6 +206,20 @@ public class RbacService implements RbacApi {
     }
 
     @Override
+    public void ensureNotLastManager(String tenantCode, UUID userId) {
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        Set<Integer> managerRoles = new HashSet<>();
+        roles.findAllByTenant(tenant.id()).stream().filter(r -> !r.archived())
+                .filter(r -> r.permissions().contains(AppAccessApi.GLOBAL_GRANT)).forEach(r -> managerRoles.add(r.id()));
+        boolean another = !managerRoles.isEmpty() && repository.findActiveUserIds(managerRoles).stream()
+                .filter(id -> !id.equals(userId))
+                .anyMatch(id -> accounts.findById(id).map(a -> a.active()).orElse(false));
+        if (!another) {
+            throw new DomainException(IdentityError.IN_USE, "Không thể gỡ quản trị viên cuối cùng");
+        }
+    }
+
+    @Override
     public Set<UUID> activeHolders(String tenantCode, String roleCode, String application) {
         TenantView tenant = tenants.requireByCode(tenantCode);
         Set<Integer> ids = new HashSet<>();
@@ -248,6 +262,9 @@ public class RbacService implements RbacApi {
         unitOfWork.run(() -> {
             UserRole userRole = repository.find(userId, role.id())
                     .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
+            if (userRole.status() == AssignmentStatus.ACTIVE && role.permissions().contains(AppAccessApi.GLOBAL_GRANT)) {
+                ensureNotLastManager(tenantCode, userId);
+            }
             userRole.revoke();
             repository.save(userRole);
             // Quyền nằm trong access token đã cấp: thu hồi phiên để token cũ hết hiệu lực ngay.

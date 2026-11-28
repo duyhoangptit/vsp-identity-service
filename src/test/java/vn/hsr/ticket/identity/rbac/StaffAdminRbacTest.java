@@ -231,6 +231,54 @@ class StaffAdminRbacTest {
         assertThat(roleOf(target, NOTIFICATION_ADMIN).status()).isEqualTo(AssignmentStatus.PENDING_MFA);
     }
 
+    // ---- không tự khoá (spec 5.14)
+
+    static final Role USER_ADMIN = new Role(30, STAFF_TENANT, "USER_ADMIN", false, List.of(),
+            Set.of("identity.user.manage"), "identity");
+
+    UUID manager() {
+        UUID id = staff();
+        w.rbacRepository.save(new UserRole(id, USER_ADMIN.id(), Map.of(), AssignmentStatus.ACTIVE, null, null,
+                GrantSource.ADMIN, Instant.EPOCH));
+        return id;
+    }
+
+    @Test
+    void thu_hoi_nguoi_quan_tri_cuoi_cung_bi_chan() {
+        w.roleRepository.add(USER_ADMIN);
+        UUID only = manager();
+        error(() -> w.rbac.revoke(STAFF, only, "USER_ADMIN", only), IdentityError.IN_USE);
+        assertThat(roleOf(only, USER_ADMIN).status()).isEqualTo(AssignmentStatus.ACTIVE);
+        error(() -> w.rbac.ensureNotLastManager(STAFF, only), IdentityError.IN_USE);
+    }
+
+    @Test
+    void thu_hoi_khi_con_quan_tri_khac_duoc() {
+        w.roleRepository.add(USER_ADMIN);
+        UUID a = manager();
+        manager();
+        w.rbac.revoke(STAFF, a, "USER_ADMIN", a);
+        assertThat(roleOf(a, USER_ADMIN).status()).isEqualTo(AssignmentStatus.REVOKED);
+    }
+
+    @Test
+    void quan_tri_khac_bi_vo_hieu_khong_tinh() {
+        w.roleRepository.add(USER_ADMIN);
+        UUID a = manager();
+        UUID b = manager();
+        w.accounts.disable(b, "NGHI", a);
+        error(() -> w.rbac.ensureNotLastManager(STAFF, a), IdentityError.IN_USE);
+        w.rbac.ensureNotLastManager(STAFF, b);
+    }
+
+    @Test
+    void thu_hoi_vai_tro_khong_mang_user_manage_khong_kiem() {
+        w.roleRepository.add(USER_ADMIN);
+        w.rbac.assign(new AssignRoleCommand(STAFF, target, "OPS_VIEWER", Map.of(), admin));
+        w.rbac.revoke(STAFF, target, "OPS_VIEWER", admin);
+        assertThat(roleOf(target, OPS_VIEWER).status()).isEqualTo(AssignmentStatus.REVOKED);
+    }
+
     // ---- lý do gán (spec 5.6)
 
     @Test

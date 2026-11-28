@@ -91,6 +91,12 @@ public interface RbacApi {
      */
     Set<UUID> activeHolders(String tenantCode, String roleCode, String application);
 
+    /**
+     * Chặn tự khoá hệ thống: gỡ quyền hoặc vô hiệu {@code userId} mà realm không còn tài khoản ACTIVE nào khác có vai
+     * trò ACTIVE mang {@code identity.user.manage} thì IN_USE.
+     */
+    void ensureNotLastManager(String tenantCode, UUID userId);
+
     /** Vai trò chưa thu hồi của người dùng (mọi trạng thái trừ REVOKED), sắp theo application rồi mã vai trò. */
     List<UserRoleView> rolesOf(UUID userId);
 

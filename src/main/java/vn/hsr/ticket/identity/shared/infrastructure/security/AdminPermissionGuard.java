@@ -80,6 +80,14 @@ public class AdminPermissionGuard {
         }
     }
 
+    /**
+     * Vô hiệu {@code userId} không được làm realm mất người cuối cùng có {@code identity.user.manage} (IN_USE). Đặt ở
+     * guard để module {@code account} không phụ thuộc {@code rbac}.
+     */
+    public void requireNotLastManager(UUID userId) {
+        rbac.ensureNotLastManager(staffTenant, userId);
+    }
+
     /** Như {@link #requireRecent} nhưng chỉ cần có ít nhất một trong {@code permissions}. */
     public UUID requireRecentAny(Jwt jwt, String... permissions) {
         UUID caller = requireAny(jwt, permissions);
