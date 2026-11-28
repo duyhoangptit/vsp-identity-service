@@ -55,7 +55,8 @@ class TenantPolicyJdbcIntegrationTest {
         TenantPolicy customer = repository.findActive(tenant("ticket-customer"), TenantPolicy.defaults("CUSTOMER"))
                 .orElseThrow();
 
-        assertThat(staff.version()).isEqualTo(1);
+        // V202611281000 thay bản seed bằng version 2 (tắt duyệt chéo gán vai trò).
+        assertThat(staff.version()).isEqualTo(2);
         assertThat(staff.session().absoluteTtl()).isEqualTo(Duration.ofHours(8));
         assertThat(staff.stepUp().maxAge()).isEqualTo(Duration.ofMinutes(10));
         assertThat(customer.session().maxActivePerUser()).isEqualTo(5);

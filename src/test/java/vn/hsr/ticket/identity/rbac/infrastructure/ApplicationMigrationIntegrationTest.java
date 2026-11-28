@@ -68,7 +68,8 @@ class ApplicationMigrationIntegrationTest {
                 "ticket.booking.view", "ticket.booking.sell_counter", "ticket.booking.change",
                 "ticket.ticket.reissue", "ticket.refund.request", "ticket.trip.view", "ticket.pricing.view");
         assertThat(permissionsOf("SYSTEM_ADMIN")).containsExactlyInAnyOrder(
-                "identity.user.manage", "identity.role.approve", "identity.policy.manage", "identity.key.rotate");
+                "identity.user.manage", "identity.role.approve", "identity.policy.manage", "identity.key.rotate",
+                "identity.role.manage");
         assertThat(jdbc.sql("SELECT description_vi FROM identity.permission WHERE permission_code = "
                 + "'ticket.campaign.manage'").query(String.class).single())
                 .isEqualTo("Tạo, sửa, chạy chiến dịch marketing của Ticket");
