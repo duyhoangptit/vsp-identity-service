@@ -54,6 +54,131 @@ class StaffAdminRbacTest {
         return w.rbacRepository.find(user, role.id()).orElseThrow();
     }
 
+    // ---- đọc mở rộng (spec 5.3, 5.4, 5.7)
+
+    static final Role OLD_ROLE = new Role(13, STAFF_TENANT, "OLD_ROLE", false, List.of(), Set.of("ticket.trip.view"),
+            "ticket");
+    static final Role ARCHIVED_ROLE = new Role(14, STAFF_TENANT, "ARCHIVED_ROLE", false, List.of(),
+            Set.of("ticket.trip.view"), "ticket", "Đã lưu trữ", "ARCHIVED", 3, null);
+
+    UserRole saved(UUID user, Role role, AssignmentStatus status, GrantSource source, UUID by, String reason) {
+        return w.rbacRepository.save(new UserRole(user, role.id(), Map.of("branchIds", List.of("HNI")), status, null,
+                by, source, Instant.parse("2026-11-01T00:00:00Z"), reason));
+    }
+
+    @Test
+    void roles_of_tra_moi_trang_thai_tru_revoked() {
+        w.roleRepository.add(OLD_ROLE);
+        saved(target, OPS_VIEWER, AssignmentStatus.ACTIVE, GrantSource.ADMIN, admin, "Ca sáng");
+        saved(target, NOTIFICATION_ADMIN, AssignmentStatus.PENDING_MFA, GrantSource.ADMIN, approver, null);
+        saved(target, GROUP_ROLE, AssignmentStatus.LOCKED, GrantSource.SSO_GROUP, null, null);
+        saved(target, OLD_ROLE, AssignmentStatus.REVOKED, GrantSource.ADMIN, admin, null);
+
+        var roles = w.rbac.rolesOf(target);
+
+        assertThat(roles).extracting(r -> r.roleCode())
+                .containsExactly("NOTIFICATION_ADMIN", "GROUP_ROLE", "OPS_VIEWER");
+        var ops = roles.get(2);
+        assertThat(ops.status()).isEqualTo("ACTIVE");
+        assertThat(ops.application()).isEqualTo("ticket");
+        assertThat(ops.grantSource()).isEqualTo("ADMIN");
+        assertThat(ops.grantReason()).isEqualTo("Ca sáng");
+        assertThat(ops.grantedByUserId()).isEqualTo(admin);
+        assertThat(ops.scope()).containsEntry("branchIds", List.of("HNI"));
+        assertThat(ops.nameVi()).isEqualTo("OPS_VIEWER");
+        assertThat(roles.get(0).sensitive()).isTrue();
+        assertThat(roles.get(1).grantedByUserId()).isNull();
+    }
+
+    RoleAssignmentRequestFixture requests() {
+        return new RoleAssignmentRequestFixture();
+    }
+
+    /** 2 APPROVED, 1 REJECTED, 1 EXPIRED, 2 PENDING (một của người khác), thời điểm quyết định tăng dần. */
+    final class RoleAssignmentRequestFixture {
+        final UUID other = staff();
+        final java.util.Map<String, UUID> ids = new java.util.LinkedHashMap<>();
+
+        RoleAssignmentRequestFixture() {
+            add("approved-old", target, "APPROVED", "2026-11-02T00:00:00Z");
+            add("rejected", target, "REJECTED", "2026-11-03T00:00:00Z");
+            add("approved-new", target, "APPROVED", "2026-11-05T00:00:00Z");
+            add("expired", other, "EXPIRED", "2026-11-04T00:00:00Z");
+            add("pending-1", target, "PENDING", null);
+            add("pending-2", other, "PENDING", null);
+        }
+
+        void add(String name, UUID user, String status, String decidedAt) {
+            UUID id = UUID.randomUUID();
+            var q = new vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest(id, user, NOTIFICATION_ADMIN.id(),
+                    admin, Map.of(), Instant.parse("2026-11-01T00:00:00Z").plusSeconds(ids.size()), "lý do " + name);
+            Instant at = decidedAt == null ? null : Instant.parse(decidedAt);
+            switch (status) {
+                case "APPROVED" -> q.approve(approver, at);
+                case "REJECTED" -> q.reject(approver, at);
+                case "EXPIRED" -> q.expire(at);
+                default -> { }
+            }
+            w.rbacRepository.save(q);
+            ids.put(name, id);
+        }
+    }
+
+    @Test
+    void lich_su_yeu_cau_theo_trang_thai_va_nguoi() {
+        var f = requests();
+        var approved = w.rbac.requests(STAFF, new vn.hsr.ticket.identity.rbac.api.RequestQuery("APPROVED", null, null));
+        assertThat(approved).extracting(q -> q.id()).containsExactly(f.ids.get("approved-new"), f.ids.get("approved-old"));
+        var first = approved.get(0);
+        assertThat(first.status()).isEqualTo("APPROVED");
+        assertThat(first.approverId()).isEqualTo(approver);
+        assertThat(first.decidedAt()).isEqualTo(Instant.parse("2026-11-05T00:00:00Z"));
+        assertThat(first.reason()).isEqualTo("lý do approved-new");
+        assertThat(first.roleNameVi()).isEqualTo("NOTIFICATION_ADMIN");
+        assertThat(first.sensitive()).isTrue();
+        assertThat(first.application()).isEqualTo("notification");
+
+        assertThat(w.rbac.requests(STAFF, new vn.hsr.ticket.identity.rbac.api.RequestQuery("EXPIRED", target, null)))
+                .isEmpty();
+        assertThat(w.rbac.requests(STAFF, new vn.hsr.ticket.identity.rbac.api.RequestQuery("APPROVED", null, 1)))
+                .extracting(q -> q.id()).containsExactly(f.ids.get("approved-new"));
+        assertThat(w.rbac.requests(STAFF, new vn.hsr.ticket.identity.rbac.api.RequestQuery("PENDING", null, 1)))
+                .hasSize(2);
+        assertThat(w.rbac.requests(STAFF, new vn.hsr.ticket.identity.rbac.api.RequestQuery("PENDING", target, null)))
+                .extracting(q -> q.id()).containsExactly(f.ids.get("pending-1"));
+        assertThat(w.rbac.pendingRequests(STAFF)).extracting(q -> q.id())
+                .containsExactly(f.ids.get("pending-1"), f.ids.get("pending-2"));
+    }
+
+    @Test
+    void lich_su_limit_ngoai_mien_bi_tu_choi() {
+        for (Integer limit : List.of(0, 501)) {
+            error(() -> w.rbac.requests(STAFF, new vn.hsr.ticket.identity.rbac.api.RequestQuery("APPROVED", null, limit)),
+                    IdentityError.VALIDATION_FAILED);
+        }
+        error(() -> w.rbac.requests(STAFF, new vn.hsr.ticket.identity.rbac.api.RequestQuery("ABC", null, null)),
+                IdentityError.VALIDATION_FAILED);
+    }
+
+    @Test
+    void ma_tran_vai_tro_co_ten_va_mo_ta_quyen() {
+        w.roleRepository.add(new Role(15, STAFF_TENANT, "NAMED", false, List.of(),
+                Set.of("ticket.trip.view", "ticket.trip.manage"), "ticket", "Điều hành", "ACTIVE", 1, null));
+        w.permissionRepository.put(new vn.hsr.ticket.identity.rbac.domain.Permission(1, "ticket.trip.view", "ticket",
+                "Xem chuyến", null));
+        var named = w.rbac.listRoles(STAFF).stream().filter(r -> r.code().equals("NAMED")).findFirst().orElseThrow();
+        assertThat(named.nameVi()).isEqualTo("Điều hành");
+        assertThat(named.permissionDescriptions()).containsEntry("ticket.trip.view", "Xem chuyến")
+                .containsEntry("ticket.trip.manage", null).hasSize(2);
+    }
+
+    @Test
+    void ma_tran_bo_vai_tro_luu_tru() {
+        w.roleRepository.add(ARCHIVED_ROLE);
+        assertThat(w.rbac.listRoles(STAFF)).extracting(r -> r.code()).doesNotContain("ARCHIVED_ROLE")
+                .contains("OPS_VIEWER");
+    }
+
     // ---- duyệt chéo bật/tắt (spec 5.11)
 
     void fourEyes(boolean on) {

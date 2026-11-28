@@ -1197,5 +1197,44 @@ public final class Fakes {
                             .orElse(false))
                     .sorted(java.util.Comparator.comparing(UserRole::reviewedAt)).limit(limit).toList();
         }
+
+        @Override
+        public List<UserRole> findNotRevokedByUser(UUID userId) {
+            return userRoles.stream().filter(r -> r.userId().equals(userId) && r.status() != AssignmentStatus.REVOKED)
+                    .toList();
+        }
+
+        @Override
+        public List<RoleAssignmentRequest> findRequests(int tenantId, RoleAssignmentRequest.Status status, UUID userId,
+                                                        int limit) {
+            var comparator = status == RoleAssignmentRequest.Status.PENDING
+                    ? java.util.Comparator.comparing(RoleAssignmentRequest::createdAt)
+                    : java.util.Comparator.comparing(RoleAssignmentRequest::decidedAt).reversed();
+            var stream = requests.values().stream().filter(q -> q.status() == status)
+                    .filter(q -> userId == null || q.userId().equals(userId))
+                    .filter(q -> roles.findById(q.roleId()).map(r -> r.tenantId() == tenantId).orElse(false))
+                    .sorted(comparator);
+            return (limit > 0 ? stream.limit(limit) : stream).toList();
+        }
+    }
+
+    /** Danh mục mã quyền trong bộ nhớ; mã của vai trò không có ở đây thì mô tả là null. */
+    public static final class MemoryPermissionRepository implements vn.hsr.ticket.identity.rbac.domain.PermissionRepository {
+        public final Map<String, vn.hsr.ticket.identity.rbac.domain.Permission> byCode = new java.util.TreeMap<>();
+
+        public MemoryPermissionRepository put(vn.hsr.ticket.identity.rbac.domain.Permission permission) {
+            byCode.put(permission.code(), permission);
+            return this;
+        }
+
+        @Override
+        public List<vn.hsr.ticket.identity.rbac.domain.Permission> findAll() {
+            return List.copyOf(byCode.values());
+        }
+
+        @Override
+        public Optional<vn.hsr.ticket.identity.rbac.domain.Permission> findByCode(String code) {
+            return Optional.ofNullable(byCode.get(code));
+        }
     }
 }

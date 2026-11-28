@@ -56,10 +56,13 @@ import vn.hsr.ticket.identity.shared.port.UnitOfWorkPort;
 public class RbacService implements RbacApi {
 
     static final int MAX_REASON = 500;
+    static final int DEFAULT_REQUEST_LIMIT = 100;
+    static final int MAX_REQUEST_LIMIT = 500;
 
     private final RoleRepository roles;
     private final RbacRepository repository;
     private final ApplicationRepository applications;
+    private final vn.hsr.ticket.identity.rbac.domain.PermissionRepository permissionCatalog;
     private final TenantApi tenants;
     private final vn.hsr.ticket.identity.policy.api.PolicyApi policies;
     private final SessionApi sessions;
@@ -69,9 +72,10 @@ public class RbacService implements RbacApi {
     private final Clock clock;
 
     public RbacService(RoleRepository roles, RbacRepository repository, ApplicationRepository applications,
-                       TenantApi tenants, vn.hsr.ticket.identity.policy.api.PolicyApi policies, SessionApi sessions,
+                       vn.hsr.ticket.identity.rbac.domain.PermissionRepository permissionCatalog, TenantApi tenants, vn.hsr.ticket.identity.policy.api.PolicyApi policies, SessionApi sessions,
                        AccountApi accounts, OutboxPort outbox, UnitOfWorkPort unitOfWork, Clock clock) {
         this.policies = policies;
+        this.permissionCatalog = permissionCatalog;
         this.roles = roles;
         this.repository = repository;
         this.applications = applications;
@@ -162,9 +166,53 @@ public class RbacService implements RbacApi {
     @Override
     public List<RoleView> listRoles(String tenantCode) {
         TenantView tenant = tenants.requireByCode(tenantCode);
-        return roles.findAllByTenant(tenant.id()).stream()
-                .map(r -> new RoleView(r.code(), r.sensitive(), r.requiredScopeKeys(), r.permissions(),
-                        r.application())).toList();
+        Map<String, String> descriptions = new HashMap<>();
+        permissionCatalog.findAll().forEach(p -> descriptions.put(p.code(), p.descriptionVi()));
+        return roles.findAllByTenant(tenant.id()).stream().filter(r -> !r.archived())
+                .map(r -> {
+                    Map<String, String> described = new TreeMap<>();
+                    r.permissions().forEach(code -> described.put(code, descriptions.get(code)));
+                    return new RoleView(r.code(), r.sensitive(), r.requiredScopeKeys(), r.permissions(),
+                            r.application(), r.nameVi(), java.util.Collections.unmodifiableMap(described));
+                }).toList();
+    }
+
+    @Override
+    public List<AssignmentRequestView> requests(String tenantCode, vn.hsr.ticket.identity.rbac.api.RequestQuery query) {
+        RoleAssignmentRequest.Status status;
+        try {
+            status = RoleAssignmentRequest.Status.valueOf(query.status() == null ? "PENDING" : query.status());
+        } catch (IllegalArgumentException e) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED, "Trạng thái yêu cầu không hợp lệ");
+        }
+        int limit = query.limit() == null ? DEFAULT_REQUEST_LIMIT : query.limit();
+        if (limit < 1 || limit > MAX_REQUEST_LIMIT) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED, "limit phải từ 1 đến 500");
+        }
+        TenantView tenant = tenants.requireByCode(tenantCode);
+        int effective = status == RoleAssignmentRequest.Status.PENDING ? 0 : limit;
+        return repository.findRequests(tenant.id(), status, query.userId(), effective).stream()
+                .map(this::requestView).toList();
+    }
+
+    private AssignmentRequestView requestView(RoleAssignmentRequest q) {
+        Role role = roleById(q);
+        return new AssignmentRequestView(q.id(), q.userId(), role.code(), q.scope(), q.requestedBy(), q.createdAt(),
+                role.application(), q.status().name(), role.nameVi(), role.sensitive(), q.reason(), q.approver(),
+                q.decidedAt());
+    }
+
+    @Override
+    public List<vn.hsr.ticket.identity.rbac.api.UserRoleView> rolesOf(UUID userId) {
+        List<vn.hsr.ticket.identity.rbac.api.UserRoleView> result = new ArrayList<>();
+        for (UserRole r : repository.findNotRevokedByUser(userId)) {
+            roles.findById(r.roleId()).ifPresent(role -> result.add(new vn.hsr.ticket.identity.rbac.api.UserRoleView(
+                    role.code(), role.nameVi(), role.application(), role.sensitive(), r.status().name(), r.scope(),
+                    r.source().name(), r.grantReason(), r.grantedBy(), r.grantedAt(), r.lastRecertifiedAt())));
+        }
+        result.sort(Comparator.comparing(vn.hsr.ticket.identity.rbac.api.UserRoleView::application)
+                .thenComparing(vn.hsr.ticket.identity.rbac.api.UserRoleView::roleCode));
+        return result;
     }
 
     @Override
@@ -175,13 +223,7 @@ public class RbacService implements RbacApi {
 
     @Override
     public List<AssignmentRequestView> pendingRequests(String tenantCode) {
-        TenantView tenant = tenants.requireByCode(tenantCode);
-        return repository.findPendingRequests(tenant.id()).stream()
-                .map(q -> {
-                    Role role = roleById(q);
-                    return new AssignmentRequestView(q.id(), q.userId(), role.code(), q.scope(),
-                            q.requestedBy(), q.createdAt(), role.application());
-                }).toList();
+        return requests(tenantCode, new vn.hsr.ticket.identity.rbac.api.RequestQuery("PENDING", null, null));
     }
 
     @Override
@@ -271,7 +313,7 @@ public class RbacService implements RbacApi {
                 .map(r -> {
                     Role role = roles.findById(r.roleId()).orElseThrow();
                     return new RecertificationDueView(r.userId(), role.code(), r.scope(), r.reviewedAt(),
-                            r.reviewedAt().plus(every), role.application());
+                            r.reviewedAt().plus(every), role.application(), r.grantedAt(), r.grantedBy());
                 }).toList();
     }
 

@@ -78,6 +78,16 @@ public interface RbacApi {
     /** Yêu cầu gán vai trò nhạy cảm đang chờ duyệt của một realm. */
     List<AssignmentRequestView> pendingRequests(String tenantCode);
 
+    /**
+     * Yêu cầu gán vai trò theo trạng thái (lịch sử hoặc hàng chờ), xem {@link RequestQuery}.
+     *
+     * @throws vn.hsr.ticket.identity.shared.kernel.DomainException VALIDATION_FAILED nếu trạng thái lạ hoặc limit ngoài 1..500
+     */
+    List<AssignmentRequestView> requests(String tenantCode, RequestQuery query);
+
+    /** Vai trò chưa thu hồi của người dùng (mọi trạng thái trừ REVOKED), sắp theo application rồi mã vai trò. */
+    List<UserRoleView> rolesOf(UUID userId);
+
     /** Mã các vai trò đang ACTIVE của người dùng. */
     Set<String> activeRoleCodes(UUID userId);
 

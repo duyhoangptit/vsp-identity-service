@@ -37,4 +37,13 @@ public interface RbacRepository {
      * {@code granted_at}) trước {@code cutoff}, cũ nhất trước, tối đa {@code limit} dòng.
      */
     List<UserRole> findRecertificationDue(int tenantId, java.time.Instant cutoff, int limit);
+
+    /** Mọi dòng {@code user_role} của người dùng có trạng thái khác REVOKED. */
+    List<UserRole> findNotRevokedByUser(UUID userId);
+
+    /**
+     * Yêu cầu gán vai trò của realm theo trạng thái; {@code userId} null là mọi người. PENDING sắp {@code created_at}
+     * tăng, trạng thái khác sắp {@code decided_at} giảm. {@code limit <= 0}: không giới hạn.
+     */
+    List<RoleAssignmentRequest> findRequests(int tenantId, RoleAssignmentRequest.Status status, UUID userId, int limit);
 }

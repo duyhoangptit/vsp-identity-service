@@ -116,6 +116,16 @@ class RbacServiceTest {
                 return expired.size();
             }
 
+            public List<UserRole> findNotRevokedByUser(UUID u) {
+                return userRoles.stream().filter(x -> x.userId().equals(u)
+                        && x.status() != vn.hsr.ticket.identity.rbac.domain.AssignmentStatus.REVOKED).toList();
+            }
+
+            public List<RoleAssignmentRequest> findRequests(int t, RoleAssignmentRequest.Status s, UUID u, int limit) {
+                return requests.values().stream().filter(q -> q.status() == s && (u == null || q.userId().equals(u)))
+                        .sorted(java.util.Comparator.comparing(RoleAssignmentRequest::createdAt)).toList();
+            }
+
             public List<UserRole> findRecertificationDue(int t, java.time.Instant cutoff, int limit) {
                 return userRoles.stream()
                         .filter(r -> roleById.get(r.roleId()).sensitive()
@@ -138,7 +148,7 @@ class RbacServiceTest {
                 return all;
             }
         };
-        rbac = new RbacService(roles, repo, applications, tenants, w.policies, w.sessions, w.accounts, w.outbox, w.uow,
+        rbac = new RbacService(roles, repo, applications, w.permissionRepository, tenants, w.policies, w.sessions, w.accounts, w.outbox, w.uow,
                 w.clock);
     }
 

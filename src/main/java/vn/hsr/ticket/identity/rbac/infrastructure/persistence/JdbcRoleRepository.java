@@ -46,7 +46,10 @@ public class JdbcRoleRepository implements RoleRepository {
                 SELECT p.permission_code FROM identity.role_permission rp
                 JOIN identity.permission p ON p.id = rp.permission_id WHERE rp.role_id = :id
                 """).param("id", id).query(String.class).list());
+        var updated = rs.getTimestamp("updated_at");
         return new Role(id, rs.getInt("tenant_id"), rs.getString("role_code"), rs.getBoolean("is_sensitive"),
-                Arrays.asList((String[]) keys.getArray()), permissions, rs.getString("app_code"));
+                Arrays.asList((String[]) keys.getArray()), permissions, rs.getString("app_code"),
+                rs.getString("name_vi"), rs.getString("status"), rs.getLong("version"),
+                updated == null ? null : updated.toInstant());
     }
 }

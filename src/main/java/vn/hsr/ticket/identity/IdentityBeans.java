@@ -596,10 +596,15 @@ public class IdentityBeans {
     }
 
     @Bean
+    vn.hsr.ticket.identity.rbac.domain.PermissionRepository permissionRepository(JdbcClient jdbc) {
+        return new vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcPermissionRepository(jdbc);
+    }
+
+    @Bean
     RbacApi rbacApi(RoleRepository roles, RbacRepository repository, ApplicationRepository applications,
-                    TenantApi tenants, PolicyApi policies, SessionApi sessions, AccountApi accounts,
+                    vn.hsr.ticket.identity.rbac.domain.PermissionRepository permissionCatalog, TenantApi tenants, PolicyApi policies, SessionApi sessions, AccountApi accounts,
                     OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
-        return new RbacService(roles, repository, applications, tenants, policies, sessions, accounts, outbox, uow,
+        return new RbacService(roles, repository, applications, permissionCatalog, tenants, policies, sessions, accounts, outbox, uow,
                 clock);
     }
 

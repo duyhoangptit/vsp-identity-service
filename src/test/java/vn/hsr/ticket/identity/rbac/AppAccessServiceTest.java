@@ -136,6 +136,14 @@ class AppAccessServiceTest {
             public List<UserRole> findRecertificationDue(int t, Instant cutoff, int limit) {
                 return List.of();
             }
+
+            public List<UserRole> findNotRevokedByUser(UUID u) {
+                return List.of();
+            }
+
+            public List<RoleAssignmentRequest> findRequests(int t, RoleAssignmentRequest.Status s, UUID u, int limit) {
+                return List.of();
+            }
         };
         TenantApi tenants = new TenantApi() {
             public TenantView requireByCode(String code) {

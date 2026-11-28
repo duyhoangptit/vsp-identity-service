@@ -249,4 +249,49 @@ class SessionAndRoleJdbcIntegrationTest {
         assertThat(apps.findAll()).extracting(vn.hsr.ticket.identity.rbac.domain.Application::code)
                 .contains("identity", "ticket", "notification", "file");
     }
+
+    private int roleId(String code) {
+        return jdbc.sql("SELECT id FROM identity.role WHERE tenant_id = :t AND role_code = :c").param("t", staffTenant)
+                .param("c", code).query(Integer.class).single();
+    }
+
+    @Test
+    void lich_su_yeu_cau_va_vai_tro_chua_thu_hoi() {
+        var repo = new JdbcRbacRepository(jdbc, JsonMapper.builder().build());
+        UUID user = user();
+        UUID other = user();
+        UUID admin = user();
+        int role = roleId("REFUND_APPROVER");
+        var old = new vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest(UUID.randomUUID(), user, role, admin,
+                Map.of(), T0, "cũ");
+        old.approve(other, T0.plusSeconds(60));
+        var newer = new vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest(UUID.randomUUID(), user, role, admin,
+                Map.of(), T0.plusSeconds(1), null);
+        newer.approve(other, T0.plusSeconds(120));
+        var rejected = new vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest(UUID.randomUUID(), other, role,
+                admin, Map.of(), T0.plusSeconds(2), null);
+        rejected.reject(user, T0.plusSeconds(30));
+        var pending = new vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest(UUID.randomUUID(), user, role, admin,
+                Map.of(), T0.plusSeconds(3), "chờ");
+        for (var q : List.of(old, newer, rejected, pending)) {
+            repo.save(q);
+        }
+        var approvedStatus = vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest.Status.APPROVED;
+        assertThat(repo.findRequests(staffTenant, approvedStatus, null, 0)).extracting(q -> q.id())
+                .containsSubsequence(newer.id(), old.id());
+        assertThat(repo.findRequests(staffTenant, approvedStatus, user, 1)).extracting(q -> q.id())
+                .containsExactly(newer.id());
+        assertThat(repo.findRequests(staffTenant, vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest.Status.PENDING,
+                user, 0)).singleElement().satisfies(q -> assertThat(q.reason()).isEqualTo("chờ"));
+
+        repo.save(new UserRole(user, roleId("OPS_STAFF"), Map.of(), AssignmentStatus.ACTIVE, null, admin,
+                GrantSource.ADMIN, T0, "ca sáng"));
+        repo.save(new UserRole(user, roleId("AUDITOR"), Map.of(), AssignmentStatus.REVOKED, null, admin,
+                GrantSource.ADMIN, T0, null));
+        repo.save(new UserRole(user, roleId("PRICING_MANAGER"), Map.of(), AssignmentStatus.PENDING_MFA, null, admin,
+                GrantSource.ADMIN, T0, null));
+        assertThat(repo.findNotRevokedByUser(user)).extracting(UserRole::roleId)
+                .containsExactlyInAnyOrder(roleId("OPS_STAFF"), roleId("PRICING_MANAGER"));
+        assertThat(repo.find(user, roleId("OPS_STAFF")).orElseThrow().grantReason()).isEqualTo("ca sáng");
+    }
 }

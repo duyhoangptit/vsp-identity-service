@@ -54,6 +54,7 @@ public final class Wiring {
     public final Fakes.MemoryRoleRepository roleRepository = new Fakes.MemoryRoleRepository();
     public final Fakes.MemoryRbacRepository rbacRepository = new Fakes.MemoryRbacRepository(roleRepository);
     public final Fakes.MemoryApplicationRepository applicationRepository = new Fakes.MemoryApplicationRepository();
+    public final Fakes.MemoryPermissionRepository permissionRepository = new Fakes.MemoryPermissionRepository();
     public final TenantQueryService tenants;
     public final PolicyQueryService policies;
     public final CredentialService credentials;
@@ -99,7 +100,8 @@ public final class Wiring {
                 uow, clock);
         deviceKeyAuth = new DeviceKeyAuthService(deviceService, accounts, sessions, tokens, tenants, devices, limiter,
                 outbox, uow, clock);
-        rbac = new RbacService(roleRepository, rbacRepository, applicationRepository, tenants, policies, sessions, accounts,
+        rbac = new RbacService(roleRepository, rbacRepository, applicationRepository, permissionRepository, tenants,
+                policies, sessions, accounts,
                 outbox, uow, clock);
         appAccess = new AppAccessService(roleRepository, rbacRepository, applicationRepository, tenants);
     }

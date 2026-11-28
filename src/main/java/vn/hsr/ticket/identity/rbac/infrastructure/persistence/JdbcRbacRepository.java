@@ -126,6 +126,24 @@ public class JdbcRbacRepository implements RbacRepository {
                 .query((rs, n) -> mapRole(rs)).list();
     }
 
+    @Override
+    public List<UserRole> findNotRevokedByUser(UUID userId) {
+        return jdbc.sql("SELECT * FROM identity.user_role WHERE user_id = :u AND status <> 'REVOKED'")
+                .param("u", userId).query((rs, n) -> mapRole(rs)).list();
+    }
+
+    @Override
+    public List<RoleAssignmentRequest> findRequests(int tenantId, RoleAssignmentRequest.Status status, UUID userId,
+                                                    int limit) {
+        String order = status == RoleAssignmentRequest.Status.PENDING ? "q.created_at, q.id" : "q.decided_at DESC, q.id";
+        return jdbc.sql("""
+                SELECT q.* FROM identity.role_assignment_request q JOIN identity.role r ON r.id = q.role_id
+                WHERE r.tenant_id = :t AND q.status = :s AND (CAST(:u AS uuid) IS NULL OR q.user_id = :u)
+                ORDER BY""" + " " + order + (limit > 0 ? " LIMIT " + limit : ""))
+                .param("t", tenantId).param("s", status.name()).param("u", userId)
+                .query((rs, n) -> mapRequest(rs)).list();
+    }
+
     private UserRole mapRole(ResultSet rs) throws SQLException {
         return new UserRole(rs.getObject("user_id", UUID.class), rs.getInt("role_id"),
                 scope(rs.getString("scope")), AssignmentStatus.valueOf(rs.getString("status")),
