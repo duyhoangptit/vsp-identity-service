@@ -16,6 +16,10 @@ import vn.hsr.ticket.identity.shared.kernel.DomainException;
 import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import vn.hsr.ticket.identity.staffbroker.domain.StaffProfile;
 import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcStaffProfileRepository;
+import vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcStaffRefAdapter;
+import vn.hsr.ticket.identity.support.Fakes;
+import vn.hsr.ticket.identity.shared.port.StaffRefPort.StaffRef;
+import java.util.List;
 
 /** Tìm kiếm, phân trang và chỉ mục mã nhân viên duy nhất của {@code staff_profile} trên PG16 thật. */
 @Testcontainers
@@ -80,5 +84,29 @@ class StaffProfileJdbcIntegrationTest {
 
         assertThatThrownBy(() -> staff(repo, "DUP01", "y")).isInstanceOfSatisfying(DomainException.class,
                 e -> assertThat(e.error()).isEqualTo(IdentityError.IDENTIFIER_EXISTS));
+    }
+
+    @Test
+    void tra_theo_lo_bo_qua_id_khong_co_ho_so() {
+        var repo = new JdbcStaffProfileRepository(jdbc);
+        var cipher = new Fakes.HmacCipher();
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        for (UUID id : List.of(a, b)) {
+            jdbc.sql("INSERT INTO identity.user_account (id, tenant_id, status) VALUES (:u, :t, 'ACTIVE')")
+                    .param("u", id).param("t", staffTenant).update();
+        }
+        repo.upsert(new StaffProfile(a, "REF01", cipher.encrypt("Nguyễn Văn A").ciphertext(), "ref alpha", 1, null));
+        repo.upsert(new StaffProfile(b, "REF02", cipher.encrypt("Trần B").ciphertext(), "ref beta", 1, null));
+        var refs = new JdbcStaffRefAdapter(jdbc, cipher);
+
+        var found = refs.refs(List.of(a, b, UUID.randomUUID()));
+
+        assertThat(found).hasSize(2);
+        assertThat(found.get(a)).isEqualTo(new StaffRef(a, "REF01", "Nguyễn Văn A"));
+        assertThat(found.get(b).displayName()).isEqualTo("Trần B");
+        assertThat(found.get(a).toString()).doesNotContain("Nguyễn");
+        assertThat(refs.refs(List.of())).isEmpty();
+        assertThat(refs.ref(null)).isNull();
     }
 }

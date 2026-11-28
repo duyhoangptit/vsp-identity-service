@@ -126,6 +126,23 @@ public final class Fakes {
         }
     }
 
+    /** Mã và tên nhân viên cho controller/use case cần ghép tên; thêm bằng {@link #put}. */
+    public static final class MemoryStaffRefs implements vn.hsr.ticket.identity.shared.port.StaffRefPort {
+        private final Map<UUID, StaffRef> byId = new HashMap<>();
+
+        public MemoryStaffRefs put(UUID userId, String employeeCode, String displayName) {
+            byId.put(userId, new StaffRef(userId, employeeCode, displayName));
+            return this;
+        }
+
+        @Override
+        public Map<UUID, StaffRef> refs(java.util.Collection<UUID> userIds) {
+            Map<UUID, StaffRef> result = new HashMap<>();
+            userIds.stream().filter(byId::containsKey).forEach(id -> result.put(id, byId.get(id)));
+            return result;
+        }
+    }
+
     /** Danh mục consent cố định: hai mục bắt buộc và một mục tuỳ chọn, tất cả phiên bản "v1". */
     public static final class StaticConsentCatalog implements ConsentCatalogPort {
         public RuntimeException failure;

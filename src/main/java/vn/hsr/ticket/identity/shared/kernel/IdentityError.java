@@ -21,6 +21,7 @@ public enum IdentityError {
     SOCIAL_LINK_REQUIRED("IDN-4043", 404, "Tài khoản mạng xã hội chưa liên kết, cần xác thực số điện thoại"),
     IDENTIFIER_EXISTS("IDN-4091", 409, "Định danh đã tồn tại"),
     VERSION_CONFLICT("IDN-4092", 409, "Dữ liệu đã được người khác thay đổi, hãy tải lại rồi thử lại"),
+    IN_USE("IDN-4093", 409, "Dữ liệu đang được sử dụng"),
     CHALLENGE_EXPIRED("IDN-4101", 410, "Yêu cầu xác nhận đã hết hạn hoặc đã được dùng"),
     SCOPE_REQUIRED("IDN-4221", 422, "Vai trò này cần khai báo phạm vi"),
     VALIDATION_FAILED("IDN-4222", 422, "Dữ liệu không hợp lệ"),

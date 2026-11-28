@@ -647,6 +647,11 @@ public class IdentityBeans {
     }
 
     @Bean
+    vn.hsr.ticket.identity.shared.port.StaffRefPort staffRefPort(JdbcClient jdbc, PiiCipherPort cipher) {
+        return new vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcStaffRefAdapter(jdbc, cipher);
+    }
+
+    @Bean
     GroupRoleMappingRepository groupRoleMappingRepository(JdbcClient jdbc) {
         return new JdbcGroupRoleMappingRepository(jdbc);
     }
