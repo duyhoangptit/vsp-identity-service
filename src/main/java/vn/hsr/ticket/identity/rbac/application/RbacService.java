@@ -109,12 +109,20 @@ public class RbacService implements RbacApi {
             validateApplicationsScope(scope.get(AppAccessApi.SCOPE_KEY));
         }
         String reason = normalizeReason(command.reason());
-        boolean fourEyes = policies.forTenantCode(command.tenantCode()).roles().fourEyesApproval();
+        // Vai trò của identity (hoặc mang quyền identity.*) luôn qua bốn mắt dù policy tắt: không thì USER_ADMIN tự
+        // cấp SYSTEM_ADMIN cho mình.
+        boolean fourEyes = policies.forTenantCode(command.tenantCode()).roles().fourEyesApproval() || identityRole(role);
+        if (role.sensitive() && !fourEyes && command.userId().equals(command.requestedBy())) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Không tự cấp vai trò nhạy cảm cho chính mình");
+        }
         return unitOfWork.execute(() -> {
             var now = clock.instant();
             if (role.sensitive() && !fourEyes) {
                 // Duyệt chéo đang tắt (policy): người gán đóng vai người duyệt, vẫn bắt buộc MFA như nhánh approve.
-                if (!hasMfaSession(command.userId())) {
+                // Đang ACTIVE (gán lại để đổi phạm vi, lý do) thì giữ ACTIVE, không hạ về PENDING_MFA.
+                boolean alreadyActive = repository.find(command.userId(), role.id())
+                        .map(r -> r.status() == AssignmentStatus.ACTIVE).orElse(false);
+                if (!alreadyActive && !hasMfaSession(command.userId())) {
                     UserRole pending = new UserRole(command.userId(), role.id(), scope,
                             AssignmentStatus.PENDING_APPROVAL, null, command.requestedBy(), GrantSource.ADMIN, null,
                             reason);
@@ -193,9 +201,14 @@ public class RbacService implements RbacApi {
             throw new DomainException(IdentityError.VALIDATION_FAILED, "limit phải từ 1 đến 500");
         }
         TenantView tenant = tenants.requireByCode(tenantCode);
-        int effective = status == RoleAssignmentRequest.Status.PENDING ? 0 : limit;
-        return repository.findRequests(tenant.id(), status, query.userId(), effective).stream()
-                .map(this::requestView).toList();
+        boolean pending = status == RoleAssignmentRequest.Status.PENDING;
+        // Có lọc application thì lấy hết rồi mới cắt limit, để trang không rỗng khi các yêu cầu mới nhất thuộc app
+        // khác (bảng chỉ có yêu cầu của vai trò nhạy cảm nên nhỏ).
+        int fetch = pending || query.applications() != null ? 0 : limit;
+        var stream = repository.findRequests(tenant.id(), status, query.userId(), fetch).stream()
+                .map(this::requestView)
+                .filter(q -> query.applications() == null || query.applications().contains(q.application()));
+        return (pending ? stream : stream.limit(limit)).toList();
     }
 
     private AssignmentRequestView requestView(RoleAssignmentRequest q) {
@@ -203,6 +216,14 @@ public class RbacService implements RbacApi {
         return new AssignmentRequestView(q.id(), q.userId(), role.code(), q.scope(), q.requestedBy(), q.createdAt(),
                 role.application(), q.status().name(), role.nameVi(), role.sensitive(), q.reason(), q.approver(),
                 q.decidedAt());
+    }
+
+    /** Người dùng còn vai trò ACTIVE khác (chưa lưu trữ) mang {@code identity.user.manage} ngoài {@code roleId}. */
+    private boolean holdsOtherManagerRole(UUID userId, int roleId) {
+        return repository.findActiveByUser(userId).stream()
+                .filter(r -> r.status() == AssignmentStatus.ACTIVE && r.roleId() != roleId)
+                .map(r -> roles.findById(r.roleId()).orElse(null))
+                .anyMatch(r -> r != null && !r.archived() && r.permissions().contains(AppAccessApi.GLOBAL_GRANT));
     }
 
     @Override
@@ -262,7 +283,8 @@ public class RbacService implements RbacApi {
         unitOfWork.run(() -> {
             UserRole userRole = repository.find(userId, role.id())
                     .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
-            if (userRole.status() == AssignmentStatus.ACTIVE && role.permissions().contains(AppAccessApi.GLOBAL_GRANT)) {
+            if (userRole.status() == AssignmentStatus.ACTIVE && role.permissions().contains(AppAccessApi.GLOBAL_GRANT)
+                    && !holdsOtherManagerRole(userId, role.id())) {
                 ensureNotLastManager(tenantCode, userId);
             }
             userRole.revoke();
@@ -479,6 +501,11 @@ public class RbacService implements RbacApi {
             }
         });
         return result;
+    }
+
+    private static boolean identityRole(Role role) {
+        return AppAccessService.IDENTITY_APP.equals(role.application())
+                || role.permissions().stream().anyMatch(p -> p.startsWith(AppAccessService.IDENTITY_APP + "."));
     }
 
     /** Lý do gán: cắt khoảng trắng, rỗng thành null, tối đa {@value #MAX_REASON} ký tự. */

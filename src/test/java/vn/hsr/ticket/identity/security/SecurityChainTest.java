@@ -1082,7 +1082,8 @@ class SecurityChainTest {
                 .andExpect(jsonPath("$[0].reason").value("Phụ trách SMS"))
                 .andExpect(jsonPath("$[0].approver").doesNotExist());
         verify(staffRefs, org.mockito.Mockito.times(1)).refs(any());
-        verify(rbac).requests(eq("ticket-staff"), eq(new vn.hsr.ticket.identity.rbac.api.RequestQuery("PENDING", null, null)));
+        verify(rbac).requests(eq("ticket-staff"), eq(new vn.hsr.ticket.identity.rbac.api.RequestQuery("PENDING", null, null,
+                Set.of("notification"))));
     }
 
     @Test
@@ -1096,7 +1097,8 @@ class SecurityChainTest {
         mvc.perform(get("/api/v1/admin/role-assignments?status=APPROVED&userId=" + target + "&limit=20")
                         .header("Authorization", bearer(valid())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("APPROVED"));
-        verify(rbac).requests("ticket-staff", new vn.hsr.ticket.identity.rbac.api.RequestQuery("APPROVED", target, 20));
+        verify(rbac).requests("ticket-staff", new vn.hsr.ticket.identity.rbac.api.RequestQuery("APPROVED", target, 20,
+                Set.of("notification")));
         mvc.perform(get("/api/v1/admin/role-assignments?status=PENDING").header("Authorization", bearer(valid())))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/admin/role-assignments").header("Authorization", bearer(valid())))

@@ -138,8 +138,8 @@ public class AdminRbacController {
             visible.addAll(appAccess.applications(caller, Action.APPROVE));
         }
         List<AssignmentRequestView> rows = rbac.requests(staffTenant,
-                        new vn.hsr.ticket.identity.rbac.api.RequestQuery(status, userId, limit)).stream()
-                .filter(q -> visible.contains(q.application())).toList();
+                        new vn.hsr.ticket.identity.rbac.api.RequestQuery(status, userId, limit, Set.copyOf(visible)))
+                .stream().filter(q -> visible.contains(q.application())).toList();
         Set<UUID> ids = new HashSet<>();
         rows.forEach(q -> {
             ids.add(q.userId());

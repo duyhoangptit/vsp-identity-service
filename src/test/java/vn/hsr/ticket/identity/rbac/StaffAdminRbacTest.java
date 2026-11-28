@@ -279,6 +279,73 @@ class StaffAdminRbacTest {
         assertThat(roleOf(target, OPS_VIEWER).status()).isEqualTo(AssignmentStatus.REVOKED);
     }
 
+    // ---- sửa sau review
+
+    static final Role SYSTEM_ADMIN = new Role(31, STAFF_TENANT, "SYSTEM_ADMIN", true, List.of(),
+            Set.of("identity.user.manage", "identity.role.approve", "identity.role.manage"), "identity");
+
+    @Test
+    void user_admin_tu_gan_system_admin_van_can_duyet_khi_tat_duyet_cheo() {
+        w.roleRepository.add(USER_ADMIN).add(SYSTEM_ADMIN);
+        fourEyes(false);
+        UUID self = manager();
+        mfaSession(self);
+        var outcome = w.rbac.assign(new AssignRoleCommand(STAFF, self, "SYSTEM_ADMIN", Map.of(), self));
+        assertThat(outcome.active()).isFalse();
+        assertThat(outcome.pendingRequestId()).isNotNull();
+        assertThat(w.rbacRepository.find(self, SYSTEM_ADMIN.id())).isEmpty();
+    }
+
+    @Test
+    void tu_gan_vai_tro_nhay_cam_khi_tat_duyet_cheo_bi_chan() {
+        fourEyes(false);
+        mfaSession(admin);
+        error(() -> w.rbac.assign(new AssignRoleCommand(STAFF, admin, "NOTIFICATION_ADMIN", Map.of(), admin)),
+                IdentityError.FORBIDDEN);
+        assertThat(w.rbacRepository.find(admin, NOTIFICATION_ADMIN.id())).isEmpty();
+    }
+
+    @Test
+    void gan_lai_vai_tro_nhay_cam_dang_active_khong_ha_cap() {
+        fourEyes(false);
+        saved(target, NOTIFICATION_ADMIN, AssignmentStatus.ACTIVE, GrantSource.ADMIN, admin, "cũ");
+        var outcome = w.rbac.assign(new AssignRoleCommand(STAFF, target, "NOTIFICATION_ADMIN", Map.of(), admin, "mới"));
+        assertThat(outcome.active()).isTrue();
+        assertThat(roleOf(target, NOTIFICATION_ADMIN).status()).isEqualTo(AssignmentStatus.ACTIVE);
+        assertThat(roleOf(target, NOTIFICATION_ADMIN).grantReason()).isEqualTo("mới");
+    }
+
+    @Test
+    void lich_su_limit_ap_sau_loc_app() {
+        w.roleRepository.add(OPS_VIEWER);
+        var sensOps = new Role(32, STAFF_TENANT, "SENS_OPS", true, List.of(), Set.of("ticket.trip.view"), "ticket");
+        w.roleRepository.add(sensOps);
+        var old = new vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest(UUID.randomUUID(), target,
+                NOTIFICATION_ADMIN.id(), admin, Map.of(), Instant.parse("2026-11-01T00:00:00Z"));
+        old.approve(approver, Instant.parse("2026-11-02T00:00:00Z"));
+        w.rbacRepository.save(old);
+        for (int i = 0; i < 3; i++) {
+            var q = new vn.hsr.ticket.identity.rbac.domain.RoleAssignmentRequest(UUID.randomUUID(), target, sensOps.id(),
+                    admin, Map.of(), Instant.parse("2026-11-03T00:00:00Z"));
+            q.approve(approver, Instant.parse("2026-11-04T00:00:00Z").plusSeconds(i));
+            w.rbacRepository.save(q);
+        }
+        var notificationOnly = w.rbac.requests(STAFF,
+                new vn.hsr.ticket.identity.rbac.api.RequestQuery("APPROVED", null, 1, Set.of("notification")));
+        assertThat(notificationOnly).extracting(q -> q.id()).containsExactly(old.id());
+    }
+
+    @Test
+    void thu_hoi_mot_trong_hai_vai_tro_quan_tri_cua_nguoi_cuoi_cung_duoc() {
+        w.roleRepository.add(USER_ADMIN).add(SYSTEM_ADMIN);
+        UUID only = manager();
+        w.rbacRepository.save(new UserRole(only, SYSTEM_ADMIN.id(), Map.of(), AssignmentStatus.ACTIVE, null, null,
+                GrantSource.ADMIN, Instant.EPOCH));
+        w.rbac.revoke(STAFF, only, "USER_ADMIN", only);
+        assertThat(roleOf(only, USER_ADMIN).status()).isEqualTo(AssignmentStatus.REVOKED);
+        error(() -> w.rbac.revoke(STAFF, only, "SYSTEM_ADMIN", only), IdentityError.IN_USE);
+    }
+
     // ---- lý do gán (spec 5.6)
 
     @Test
