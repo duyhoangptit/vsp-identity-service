@@ -2,6 +2,12 @@ package vn.hsr.ticket.identity.rbac.infrastructure.web;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.web.bind.annotation.PutMapping;
+import vn.hsr.ticket.identity.rbac.api.RoleDetailView;
+import vn.hsr.ticket.identity.rbac.api.RoleDraft;
+import vn.hsr.ticket.identity.shared.kernel.DomainException;
+import vn.hsr.ticket.identity.shared.kernel.IdentityError;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Set;
@@ -38,9 +44,13 @@ public class AdminRoleCatalogController {
     private final RbacApi rbac;
     private final AppAccessApi appAccess;
     private final AdminPermissionGuard guard;
+    private final String staffTenant;
 
     public AdminRoleCatalogController(RoleCatalogApi catalog, RbacApi rbac, AppAccessApi appAccess,
-                                      AdminPermissionGuard guard) {
+                                      AdminPermissionGuard guard,
+                                      @org.springframework.beans.factory.annotation.Value("${identity.staff-tenant:ticket-staff}")
+                                      String staffTenant) {
+        this.staffTenant = staffTenant;
         this.catalog = catalog;
         this.rbac = rbac;
         this.appAccess = appAccess;
@@ -77,6 +87,51 @@ public class AdminRoleCatalogController {
         catalog.deletePermission(code, caller);
     }
 
+    @GetMapping("/roles")
+    public List<RoleDetailView> roles(@AuthenticationPrincipal Jwt jwt,
+                                      @RequestParam(value = "app", required = false) String app,
+                                      @RequestParam(value = "includeArchived", defaultValue = "false")
+                                      boolean includeArchived) {
+        Set<String> visible = visibleApplications(jwt);
+        return catalog.roles(staffTenant, app, includeArchived).stream()
+                .filter(r -> visible == null || visible.contains(r.application())).toList();
+    }
+
+    /** Vai trò ngoài application người gọi xem được trả 404 như không tồn tại. */
+    @GetMapping("/roles/{code}")
+    public RoleDetailView role(@AuthenticationPrincipal Jwt jwt, @PathVariable("code") String code) {
+        Set<String> visible = visibleApplications(jwt);
+        RoleDetailView role = catalog.role(staffTenant, code);
+        if (visible != null && !visible.contains(role.application())) {
+            throw new DomainException(IdentityError.NOT_FOUND, "Không tìm thấy vai trò");
+        }
+        return role;
+    }
+
+    @PostMapping("/roles")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RoleDetailView createRole(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateRoleBody body) {
+        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.ROLE_MANAGE);
+        return catalog.createRole(staffTenant, body.code(), body.application(),
+                new RoleDraft(body.nameVi(), body.sensitive(), body.requiredScopeKeys(), body.permissions()), caller);
+    }
+
+    @PutMapping("/roles/{code}")
+    public RoleDetailView updateRole(@AuthenticationPrincipal Jwt jwt, @PathVariable("code") String code,
+                                     @Valid @RequestBody UpdateRoleBody body) {
+        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.ROLE_MANAGE);
+        return catalog.updateRole(staffTenant, code,
+                new RoleDraft(body.nameVi(), body.sensitive(), body.requiredScopeKeys(), body.permissions()),
+                body.expectedVersion(), caller);
+    }
+
+    @PostMapping("/roles/{code}/archive")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void archiveRole(@AuthenticationPrincipal Jwt jwt, @PathVariable("code") String code) {
+        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.ROLE_MANAGE);
+        catalog.archiveRole(staffTenant, code, caller);
+    }
+
     /** null: mọi application (có {@code identity.role.manage}); khác: application người gọi gán được. */
     Set<String> visibleApplications(Jwt jwt) {
         UUID caller = guard.requireAny(jwt, AdminPermissionGuard.ROLE_MANAGE, AppAccessApi.GLOBAL_GRANT,
@@ -92,5 +147,15 @@ public class AdminRoleCatalogController {
     }
 
     public record UpdatePermissionBody(@NotBlank @Size(max = 255) String descriptionVi) {
+    }
+
+    public record CreateRoleBody(@NotBlank @Size(max = 40) String code, @NotBlank @Size(max = 100) String nameVi,
+                                 @NotBlank String application, boolean sensitive, List<String> requiredScopeKeys,
+                                 Set<String> permissions) {
+    }
+
+    public record UpdateRoleBody(@NotBlank @Size(max = 100) String nameVi, boolean sensitive,
+                                 List<String> requiredScopeKeys, Set<String> permissions,
+                                 @NotNull Long expectedVersion) {
     }
 }

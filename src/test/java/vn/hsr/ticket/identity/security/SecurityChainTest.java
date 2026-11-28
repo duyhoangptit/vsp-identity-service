@@ -1335,6 +1335,67 @@ class SecurityChainTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDN-4093"));
     }
 
+    private vn.hsr.ticket.identity.rbac.api.RoleDetailView roleDetail(String code, String app) {
+        return new vn.hsr.ticket.identity.rbac.api.RoleDetailView(code, "Tên", app, false, List.of(), Map.of(), "ACTIVE",
+                0, true, 3, Instant.now());
+    }
+
+    @Test
+    void tao_vai_tro_can_role_manage_va_step_up() throws Exception {
+        String body = "{\"code\":\"TRIP_EDITOR\",\"nameVi\":\"Sửa chuyến\",\"application\":\"ticket\","
+                + "\"sensitive\":false,\"requiredScopeKeys\":[],\"permissions\":[\"ticket.trip.view\"]}";
+        grant(AppAccessApi.GLOBAL_GRANT);
+        mvc.perform(post("/api/v1/admin/roles").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        grant("identity.role.manage");
+        mvc.perform(post("/api/v1/admin/roles").header("Authorization", bearer(loggedInMinutesAgo(30)))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.code").value("IDN-4034"));
+        verify(roleCatalog, never()).createRole(any(), any(), any(), any(), any());
+        when(roleCatalog.createRole(eq("ticket-staff"), eq("TRIP_EDITOR"), eq("ticket"), any(), eq(uid)))
+                .thenReturn(roleDetail("TRIP_EDITOR", "ticket"));
+        mvc.perform(post("/api/v1/admin/roles").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.code").value("TRIP_EDITOR"));
+        verify(roleCatalog).createRole(eq("ticket-staff"), eq("TRIP_EDITOR"), eq("ticket"),
+                eq(new vn.hsr.ticket.identity.rbac.api.RoleDraft("Sửa chuyến", false, List.of(),
+                        Set.of("ticket.trip.view"))), eq(uid));
+    }
+
+    @Test
+    void sua_vai_tro_truyen_expected_version_va_luu_tru() throws Exception {
+        grant("identity.role.manage");
+        when(roleCatalog.updateRole(any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenReturn(roleDetail("OPS", "ticket"));
+        mvc.perform(put("/api/v1/admin/roles/OPS").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nameVi\":\"OPS\",\"sensitive\":true,\"requiredScopeKeys\":[\"branchIds\"],"
+                                + "\"permissions\":[],\"expectedVersion\":3}"))
+                .andExpect(status().isOk());
+        verify(roleCatalog).updateRole("ticket-staff", "OPS",
+                new vn.hsr.ticket.identity.rbac.api.RoleDraft("OPS", true, List.of("branchIds"), Set.of()), 3L, uid);
+        mvc.perform(put("/api/v1/admin/roles/OPS").header("Authorization", bearer(valid()))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nameVi\":\"OPS\",\"permissions\":[]}"))
+                .andExpect(status().isUnprocessableEntity());
+        mvc.perform(post("/api/v1/admin/roles/OPS/archive").header("Authorization", bearer(valid())))
+                .andExpect(status().isNoContent());
+        verify(roleCatalog).archiveRole("ticket-staff", "OPS", uid);
+    }
+
+    @Test
+    void danh_sach_vai_tro_loc_theo_app_nguoi_goi() throws Exception {
+        grant(AppAccessApi.APP_GRANT);
+        when(appAccess.applications(uid, AppAccessApi.Action.GRANT)).thenReturn(Set.of("notification"));
+        when(roleCatalog.roles("ticket-staff", null, false)).thenReturn(List.of(roleDetail("OPS", "ticket"),
+                roleDetail("NOTI", "notification")));
+        mvc.perform(get("/api/v1/admin/roles").header("Authorization", bearer(valid())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].code").value("NOTI"));
+        when(roleCatalog.role("ticket-staff", "OPS")).thenReturn(roleDetail("OPS", "ticket"));
+        mvc.perform(get("/api/v1/admin/roles/OPS").header("Authorization", bearer(valid())))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void hang_cho_duyet_loc_theo_application() throws Exception {
         grant(AppAccessApi.APP_APPROVE);

@@ -51,9 +51,9 @@ class StaffAdminCatalogMigrationIntegrationTest {
     @Test
     void migration_tao_cot_va_quyen_role_manage() {
         jdbc.sql("SELECT grant_reason FROM identity.user_role LIMIT 1").query(String.class).optional();
-        assertThat(jdbc.sql("SELECT DISTINCT status FROM identity.role").query(String.class).list())
+        assertThat(jdbc.sql("SELECT DISTINCT status FROM identity.role WHERE role_code <> 'REPORT_EXPORTER'").query(String.class).list())
                 .containsExactly("ACTIVE");
-        assertThat(jdbc.sql("SELECT count(*) FROM identity.role WHERE updated_by_user_id IS NOT NULL")
+        assertThat(jdbc.sql("SELECT count(*) FROM identity.role WHERE updated_by_user_id IS NOT NULL AND role_code <> 'REPORT_EXPORTER'")
                 .query(Long.class).single()).isZero();
         assertThat(jdbc.sql("""
                 SELECT a.app_code FROM identity.permission p JOIN identity.application a ON a.id = p.application_id
@@ -107,5 +107,48 @@ class StaffAdminCatalogMigrationIntegrationTest {
                 SELECT policy_yaml FROM identity.tenant_policy WHERE status = 'ACTIVE'
                 AND tenant_id = (SELECT id FROM identity.tenant WHERE tenant_code = 'ticket-staff')""")
                 .query(String.class).single()).contains("fourEyesApproval: true");
+    }
+
+    @Test
+    void ghi_danh_muc_ma_quyen_va_vai_tro() {
+        var permissions = new vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcPermissionRepository(jdbc);
+        var catalog = new vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleCatalogRepository(jdbc);
+        var roles = new vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleRepository(jdbc);
+        int ticketApp = jdbc.sql("SELECT id FROM identity.application WHERE app_code = 'ticket'").query(Integer.class)
+                .single();
+        int staffTenant = jdbc.sql("SELECT id FROM identity.tenant WHERE tenant_code = 'ticket-staff'")
+                .query(Integer.class).single();
+
+        var created = permissions.insert("ticket.report.export", ticketApp, "Xuất báo cáo");
+        assertThat(created.application()).isEqualTo("ticket");
+        permissions.updateDescription("ticket.report.export", "Xuất file");
+        assertThat(permissions.findByCode("ticket.report.export").orElseThrow().descriptionVi()).isEqualTo("Xuất file");
+        assertThat(permissions.inAnyRole("ticket.report.export")).isFalse();
+
+        var role = catalog.insert(staffTenant, "REPORT_EXPORTER", "Xuất báo cáo", "ticket", false, List.of("branchIds"),
+                null);
+        assertThat(role.status()).isEqualTo("ACTIVE");
+        assertThat(role.requiredScopeKeys()).containsExactly("branchIds");
+        catalog.replacePermissions(role.id(), java.util.Set.of("ticket.report.export", "ticket.trip.view"));
+        assertThat(permissions.inAnyRole("ticket.report.export")).isTrue();
+        assertThat(permissions.activeRoleCounts()).containsEntry("ticket.report.export", 1);
+        var locked = catalog.lockByCode(staffTenant, "REPORT_EXPORTER").orElseThrow();
+        assertThat(locked.permissions()).containsExactlyInAnyOrder("ticket.report.export", "ticket.trip.view");
+        catalog.update(role.id(), "Xuất BC", true, List.of(), null);
+        var after = roles.findById(role.id()).orElseThrow();
+        assertThat(after.nameVi()).isEqualTo("Xuất BC");
+        assertThat(after.sensitive()).isTrue();
+        assertThat(after.version()).isEqualTo(role.version() + 1);
+        catalog.replacePermissions(role.id(), java.util.Set.of("ticket.trip.view"));
+        assertThat(roles.findById(role.id()).orElseThrow().permissions()).containsExactly("ticket.trip.view");
+        assertThat(catalog.holderCounts(staffTenant)).doesNotContainKey(role.id());
+        assertThat(catalog.hasPendingRequest(role.id())).isFalse();
+        catalog.archive(role.id(), null);
+        assertThat(roles.findById(role.id()).orElseThrow().archived()).isTrue();
+        assertThat(permissions.activeRoleCounts()).doesNotContainKey("ticket.report.export");
+        permissions.delete("ticket.report.export");
+        assertThat(permissions.findByCode("ticket.report.export")).isEmpty();
+        assertThat(new vn.hsr.ticket.identity.staffbroker.infrastructure.persistence.JdbcGroupMappingAdapter(jdbc)
+                .isMapped(role.id())).isFalse();
     }
 }

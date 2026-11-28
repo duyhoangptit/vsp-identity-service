@@ -96,6 +96,9 @@ public class RbacService implements RbacApi {
         accounts.findById(command.userId()).filter(a -> a.tenantId() == tenant.id())
                 .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND, "Không tìm thấy người dùng"));
         requireActiveApplication(role);
+        if (role.archived()) {
+            throw new DomainException(IdentityError.VALIDATION_FAILED, "Vai trò đã lưu trữ");
+        }
         Map<String, Object> scope = command.scope() == null ? Map.of() : command.scope();
         for (String key : role.requiredScopeKeys()) {
             if (!scope.containsKey(key)) {

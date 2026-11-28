@@ -1242,6 +1242,67 @@ public final class Fakes {
         }
     }
 
+    /** Ghi vai trò trên {@link MemoryRoleRepository} (Role bất biến nên thay bản mới), đếm người giữ trên {@link MemoryRbacRepository}. */
+    public static final class MemoryRoleCatalog implements vn.hsr.ticket.identity.rbac.domain.RoleCatalogRepository {
+        private final MemoryRoleRepository roles;
+        private final MemoryRbacRepository assignments;
+
+        public MemoryRoleCatalog(MemoryRoleRepository roles, MemoryRbacRepository assignments) {
+            this.roles = roles;
+            this.assignments = assignments;
+        }
+
+        @Override
+        public Role insert(int tenantId, String code, String nameVi, String application, boolean sensitive,
+                           List<String> keys, UUID by) {
+            int id = roles.all().stream().mapToInt(Role::id).max().orElse(0) + 1;
+            Role role = new Role(id, tenantId, code, sensitive, List.copyOf(keys), Set.of(), application, nameVi,
+                    Role.ACTIVE, 0, Instant.EPOCH);
+            roles.add(role);
+            return role;
+        }
+
+        @Override
+        public Optional<Role> lockByCode(int tenantId, String code) {
+            return roles.findByCode(tenantId, code);
+        }
+
+        @Override
+        public void update(int roleId, String nameVi, boolean sensitive, List<String> keys, UUID by) {
+            Role r = roles.findById(roleId).orElseThrow();
+            roles.add(new Role(r.id(), r.tenantId(), r.code(), sensitive, List.copyOf(keys), r.permissions(),
+                    r.application(), nameVi, r.status(), r.version() + 1, Instant.EPOCH));
+        }
+
+        @Override
+        public void replacePermissions(int roleId, Set<String> codes) {
+            Role r = roles.findById(roleId).orElseThrow();
+            roles.add(new Role(r.id(), r.tenantId(), r.code(), r.sensitive(), r.requiredScopeKeys(), Set.copyOf(codes),
+                    r.application(), r.nameVi(), r.status(), r.version(), r.updatedAt()));
+        }
+
+        @Override
+        public void archive(int roleId, UUID by) {
+            Role r = roles.findById(roleId).orElseThrow();
+            roles.add(new Role(r.id(), r.tenantId(), r.code(), r.sensitive(), r.requiredScopeKeys(), r.permissions(),
+                    r.application(), r.nameVi(), Role.ARCHIVED, r.version() + 1, Instant.EPOCH));
+        }
+
+        @Override
+        public Map<Integer, Integer> holderCounts(int tenantId) {
+            Map<Integer, Integer> counts = new HashMap<>();
+            assignments.userRoles.stream().filter(u -> u.status() != AssignmentStatus.REVOKED)
+                    .forEach(u -> counts.merge(u.roleId(), 1, Integer::sum));
+            return counts;
+        }
+
+        @Override
+        public boolean hasPendingRequest(int roleId) {
+            return assignments.requests.values().stream()
+                    .anyMatch(q -> q.roleId() == roleId && q.status() == RoleAssignmentRequest.Status.PENDING);
+        }
+    }
+
     /** Danh mục mã quyền trong bộ nhớ; mã của vai trò không có ở đây thì mô tả là null. */
     public static final class MemoryPermissionRepository implements vn.hsr.ticket.identity.rbac.domain.PermissionRepository {
         public final Map<String, vn.hsr.ticket.identity.rbac.domain.Permission> byCode = new java.util.TreeMap<>();

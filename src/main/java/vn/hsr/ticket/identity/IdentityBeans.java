@@ -601,12 +601,14 @@ public class IdentityBeans {
     }
 
     @Bean
-    vn.hsr.ticket.identity.rbac.api.RoleCatalogApi roleCatalogApi(RoleRepository roles,
+    vn.hsr.ticket.identity.rbac.api.RoleCatalogApi roleCatalogApi(RoleRepository roles, JdbcClient jdbc,
             vn.hsr.ticket.identity.rbac.domain.PermissionRepository permissions, RbacRepository assignments,
             ApplicationRepository applications, TenantApi tenants,
             vn.hsr.ticket.identity.shared.port.GroupMappingPort groupMappings, OutboxPort outbox, UnitOfWorkPort uow,
             Clock clock) {
-        return new vn.hsr.ticket.identity.rbac.application.RoleCatalogService(roles, permissions, assignments,
+        return new vn.hsr.ticket.identity.rbac.application.RoleCatalogService(roles,
+                new vn.hsr.ticket.identity.rbac.infrastructure.persistence.JdbcRoleCatalogRepository(jdbc), permissions,
+                assignments,
                 applications, tenants, groupMappings, outbox, uow, clock);
     }
 

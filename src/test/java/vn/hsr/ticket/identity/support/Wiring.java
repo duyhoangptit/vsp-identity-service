@@ -107,7 +107,8 @@ public final class Wiring {
                 policies, sessions, accounts,
                 outbox, uow, clock);
         appAccess = new AppAccessService(roleRepository, rbacRepository, applicationRepository, tenants);
-        roleCatalog = new vn.hsr.ticket.identity.rbac.application.RoleCatalogService(roleRepository, permissionRepository,
-                rbacRepository, applicationRepository, tenants, mappedRoleIds::contains, outbox, uow, clock);
+        roleCatalog = new vn.hsr.ticket.identity.rbac.application.RoleCatalogService(roleRepository,
+                new Fakes.MemoryRoleCatalog(roleRepository, rbacRepository), permissionRepository, rbacRepository,
+                applicationRepository, tenants, mappedRoleIds::contains, outbox, uow, clock);
     }
 }
