@@ -349,7 +349,7 @@ public final class Fakes {
             // Sao chép sâu: UserAccount đổi tại chỗ (anonymize), chụp tham chiếu thì rollback không khôi phục được.
             Map<UUID, UserAccount> copy = new HashMap<>();
             byId.forEach((id, a) -> copy.put(id, UserAccount.reconstitute(a.id(), a.tenantId(), a.status(),
-                    a.disabledReason(), a.lastLoginAt(), a.createdAt(), a.deletedAt(), a.version(),
+                    a.disabledReason(), a.disabledNote(), a.lastLoginAt(), a.createdAt(), a.deletedAt(), a.version(),
                     a.identifiers().stream().map(i -> new UserIdentifier(i.id(), i.type(), i.valueHash(),
                             i.valueEnc(), i.encKeyVersion(), i.isPrimary(), i.verifiedAt(), i.deletedAt())).toList())));
             return () -> {

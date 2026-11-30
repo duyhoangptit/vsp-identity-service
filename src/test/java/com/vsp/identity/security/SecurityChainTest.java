@@ -596,7 +596,7 @@ class SecurityChainTest {
                 .andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/admin/users/" + target + "/roles/OPS_STAFF/recertify").header("Authorization", t))
                 .andExpect(status().isNotFound());
-        verify(accounts, never()).disable(any(), any(), any());
+        verify(accounts, never()).disable(any(), any(), any(), any());
         verify(accounts, never()).enable(any(), any());
         verify(rbac, never()).assign(any());
         verify(rbac, never()).revoke(any(), any(), any(), any());
@@ -660,7 +660,58 @@ class SecurityChainTest {
         mvc.perform(post("/api/v1/admin/users/" + target + "/disable").header("Authorization", bearer(valid()))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"NGHI_NGHI\"}"))
                 .andExpect(status().isNoContent());
-        verify(accounts).disable(target, "NGHI_NGHI", uid);
+        verify(accounts).disable(target, "NGHI_NGHI", null, uid);
+    }
+
+    @Test
+    void khoa_nhan_ma_va_ghi_chu() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        mvc.perform(post("/api/v1/admin/users/" + target + "/disable").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"OTHER\",\"note\":\"  Chuyển công ty con \"}"))
+                .andExpect(status().isNoContent());
+        verify(accounts).disable(target, "OTHER", "Chuyển công ty con", uid);
+    }
+
+    @Test
+    void khoa_ma_co_dinh_khong_can_ghi_chu() throws Exception {
+        grant("identity.user.manage");
+        UUID target = UUID.randomUUID();
+        mvc.perform(post("/api/v1/admin/users/" + target + "/disable").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"RESIGNED\",\"note\":\" \"}"))
+                .andExpect(status().isNoContent());
+        verify(accounts).disable(target, "RESIGNED", null, uid);
+    }
+
+    @Test
+    void khoa_other_thieu_ghi_chu_tra_422() throws Exception {
+        grant("identity.user.manage");
+        mvc.perform(post("/api/v1/admin/users/" + UUID.randomUUID() + "/disable").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"OTHER\",\"note\":\"   \"}"))
+                .andExpect(status().isUnprocessableEntity());
+        verify(accounts, never()).disable(any(), any(), any(), any());
+    }
+
+    @Test
+    void khoa_ghi_chu_qua_dai_tra_422() throws Exception {
+        grant("identity.user.manage");
+        String note = "x".repeat(501);
+        mvc.perform(post("/api/v1/admin/users/" + UUID.randomUUID() + "/disable").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"OTHER\",\"note\":\"" + note + "\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        verify(accounts, never()).disable(any(), any(), any(), any());
+    }
+
+    @Test
+    void khoa_ma_la_hoac_thieu_ca_hai_tra_422() throws Exception {
+        grant("identity.user.manage");
+        mvc.perform(post("/api/v1/admin/users/" + UUID.randomUUID() + "/disable").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"INACTIVE\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        mvc.perform(post("/api/v1/admin/users/" + UUID.randomUUID() + "/disable").header("Authorization", bearer(valid()))
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnprocessableEntity());
+        verify(accounts, never()).disable(any(), any(), any(), any());
     }
 
     @Test
@@ -1254,7 +1305,7 @@ class SecurityChainTest {
 
     private com.vsp.identity.staffbroker.api.StaffDirectoryApi.StaffDetail detail(UUID id) {
         return new com.vsp.identity.staffbroker.api.StaffDirectoryApi.StaffDetail(id, "NV001", "Nguyễn Văn A",
-                "OPS", "ACTIVE", null, Instant.now(), Instant.now(), true, List.of(), List.of());
+                "OPS", "ACTIVE", null, null, Instant.now(), Instant.now(), true, List.of(), List.of());
     }
 
     @Test
@@ -1344,7 +1395,7 @@ class SecurityChainTest {
         mvc.perform(delete("/api/v1/admin/users/" + target + "/sessions").header("Authorization", bearer(valid())))
                 .andExpect(status().isNoContent());
         verify(sessions).revokeAll(target, "ADMIN");
-        verify(accounts, never()).disable(any(), any(), any());
+        verify(accounts, never()).disable(any(), any(), any(), any());
     }
 
     @Test
@@ -1503,7 +1554,7 @@ class SecurityChainTest {
         mvc.perform(post("/api/v1/admin/users/" + target + "/disable").header("Authorization", bearer(valid()))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"X\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("IDN-4093"));
-        verify(accounts, never()).disable(any(), any(), any());
+        verify(accounts, never()).disable(any(), any(), any(), any());
     }
 
     @Test

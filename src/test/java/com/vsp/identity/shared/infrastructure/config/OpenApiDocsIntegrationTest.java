@@ -74,6 +74,10 @@ class OpenApiDocsIntegrationTest {
             assertThat(paths.has(p)).as(p).isTrue();
         }
         assertThat(paths.propertyNames()).noneMatch(p -> p.startsWith("/internal"));
+        JsonNode schemas = doc.get("components").get("schemas");
+        assertThat(schemas.get("DisableBody").get("properties").has("reasonCode")).isTrue();
+        assertThat(schemas.get("DisableBody").get("properties").has("note")).isTrue();
+        assertThat(schemas.get("StaffDetail").get("properties").has("disabledNote")).isTrue();
 
         Path out = Path.of("target", "openapi", "identity-admin.json");
         Files.createDirectories(out.getParent());

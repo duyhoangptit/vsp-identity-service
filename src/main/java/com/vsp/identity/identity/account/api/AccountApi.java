@@ -78,7 +78,12 @@ public interface AccountApi {
      *
      * @throws com.vsp.identity.shared.kernel.DomainException NOT_FOUND hoặc FORBIDDEN
      */
-    void disable(UUID userId, String reason, UUID disabledBy);
+    default void disable(UUID userId, String reason, UUID disabledBy) {
+        disable(userId, reason, null, disabledBy);
+    }
+
+    /** Như {@link #disable(UUID, String, UUID)} kèm ghi chú ({@code disabled_note}, không đưa vào sự kiện). */
+    void disable(UUID userId, String reason, String note, UUID disabledBy);
 
     /**
      * Job {@code identity_disable_inactive} (BR-242): vô hiệu tài khoản ACTIVE của realm {@code tenantCode} không đăng

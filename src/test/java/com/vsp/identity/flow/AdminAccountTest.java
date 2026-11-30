@@ -85,4 +85,21 @@ class AdminAccountTest {
                         e -> assertThat(e.error()).isEqualTo(IdentityError.NOT_FOUND));
         assertThatThrownBy(() -> w.accounts.enable(UUID.randomUUID(), admin)).isInstanceOf(DomainException.class);
     }
+
+    @Test
+    void khoa_luu_ma_va_ghi_chu_kich_hoat_xoa_ca_hai() {
+        UUID userId = register();
+
+        w.accounts.disable(userId, "RESIGNED", "Nghỉ từ 01/12", admin);
+
+        var detail = w.accounts.detail(userId).orElseThrow();
+        assertThat(detail.disabledReason()).isEqualTo("RESIGNED");
+        assertThat(detail.disabledNote()).isEqualTo("Nghỉ từ 01/12");
+
+        w.accounts.enable(userId, admin);
+
+        var after = w.accounts.detail(userId).orElseThrow();
+        assertThat(after.disabledReason()).isNull();
+        assertThat(after.disabledNote()).isNull();
+    }
 }

@@ -162,7 +162,7 @@ public class AccountService implements AccountApi {
     @Override
     public Optional<com.vsp.identity.account.api.AccountDetailView> detail(UUID userId) {
         return repository.findById(userId).map(a -> new com.vsp.identity.account.api.AccountDetailView(a.id(),
-                a.tenantId(), a.status().name(), a.disabledReason(), a.lastLoginAt(), a.createdAt()));
+                a.tenantId(), a.status().name(), a.disabledReason(), a.disabledNote(), a.lastLoginAt(), a.createdAt()));
     }
 
     @Override
@@ -214,12 +214,12 @@ public class AccountService implements AccountApi {
     }
 
     @Override
-    public void disable(UUID userId, String reason, UUID disabledBy) {
+    public void disable(UUID userId, String reason, String note, UUID disabledBy) {
         if (userId.equals(disabledBy)) {
             throw new DomainException(IdentityError.FORBIDDEN, "Không thể tự vô hiệu hoá chính mình");
         }
         unitOfWork.run(() -> disable(repository.findById(userId)
-                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND)), reason, disabledBy));
+                .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND)), reason, note, disabledBy));
     }
 
     @Override
@@ -234,7 +234,7 @@ public class AccountService implements AccountApi {
                 boolean changed = unitOfWork.execute(() -> repository.findById(userId)
                         .filter(a -> a.status() == AccountStatus.ACTIVE && a.inactiveSince(cutoff))
                         .map(a -> {
-                            disable(a, INACTIVE_REASON, null);
+                            disable(a, INACTIVE_REASON, null, null);
                             return true;
                         }).orElse(false));
                 if (changed) {
@@ -247,8 +247,8 @@ public class AccountService implements AccountApi {
         return new BatchResult(disabled, failed);
     }
 
-    private void disable(UserAccount account, String reason, UUID disabledBy) {
-        account.disable(reason);
+    private void disable(UserAccount account, String reason, String note, UUID disabledBy) {
+        account.disable(reason, note);
         repository.save(account);
         // Token đã cấp còn sống tới 15 phút: thu hồi phiên và đặt mốc uid để chặn ngay (mục 5.3).
         sessions.revokeAll(account.id(), "ACCOUNT_DISABLED");

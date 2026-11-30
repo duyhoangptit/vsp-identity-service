@@ -23,6 +23,8 @@ public final class UserAccount {
     private final int tenantId;
     private AccountStatus status;
     private String disabledReason;
+    /** Ghi chú khi khoá (lý do OTHER hoặc bổ sung); có thể chứa PII nên không đưa vào sự kiện. */
+    private String disabledNote;
     private Instant lastLoginAt;
     private final Instant createdAt;
     private Instant deletedAt;
@@ -66,8 +68,17 @@ public final class UserAccount {
     public static UserAccount reconstitute(UUID id, int tenantId, AccountStatus status, String disabledReason,
                                            Instant lastLoginAt, Instant createdAt, Instant deletedAt, long version,
                                            List<UserIdentifier> identifiers) {
-        return new UserAccount(id, tenantId, status, disabledReason, lastLoginAt, createdAt, deletedAt, version,
+        return reconstitute(id, tenantId, status, disabledReason, null, lastLoginAt, createdAt, deletedAt, version,
                 identifiers);
+    }
+
+    public static UserAccount reconstitute(UUID id, int tenantId, AccountStatus status, String disabledReason,
+                                           String disabledNote, Instant lastLoginAt, Instant createdAt,
+                                           Instant deletedAt, long version, List<UserIdentifier> identifiers) {
+        UserAccount a = new UserAccount(id, tenantId, status, disabledReason, lastLoginAt, createdAt, deletedAt,
+                version, identifiers);
+        a.disabledNote = disabledNote;
+        return a;
     }
 
     public boolean canLogin() {
@@ -113,9 +124,14 @@ public final class UserAccount {
     }
 
     public void disable(String reason) {
+        disable(reason, null);
+    }
+
+    public void disable(String reason, String note) {
         ensureNotDeleted();
         status = AccountStatus.DISABLED;
         disabledReason = reason;
+        disabledNote = note;
     }
 
     /** @return {@code true} nếu tài khoản đang bị vô hiệu và vừa được kích hoạt lại */
@@ -126,6 +142,7 @@ public final class UserAccount {
         }
         status = AccountStatus.ACTIVE;
         disabledReason = null;
+        disabledNote = null;
         return true;
     }
 
@@ -180,6 +197,10 @@ public final class UserAccount {
 
     public String disabledReason() {
         return disabledReason;
+    }
+
+    public String disabledNote() {
+        return disabledNote;
     }
 
     public Instant lastLoginAt() {

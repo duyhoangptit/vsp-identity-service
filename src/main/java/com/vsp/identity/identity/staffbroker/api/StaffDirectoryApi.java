@@ -50,7 +50,7 @@ public interface StaffDirectoryApi {
     StaffDetail detail(UUID userId);
 
     record StaffDetail(UUID userId, String employeeCode, String displayName, String departmentCode, String status,
-                       String disabledReason, Instant lastLoginAt, Instant createdAt, boolean ssoLinked,
+                       String disabledReason, String disabledNote, Instant lastLoginAt, Instant createdAt, boolean ssoLinked,
                        List<StaffRoleView> roles, List<AssignmentRequestView> pendingRequests) {
 
         @Override

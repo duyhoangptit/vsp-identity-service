@@ -46,11 +46,11 @@ public class JdbcUserAccountRepository implements UserAccountRepository {
     private UserAccount doSave(UserAccount a) {
         int updated = jdbc.sql("""
                 UPDATE identity.user_account
-                SET status = :status, disabled_reason = :reason, last_login_at = :lastLogin, deleted_at = :deletedAt,
+                SET status = :status, disabled_reason = :reason, disabled_note = :note, last_login_at = :lastLogin, deleted_at = :deletedAt,
                     updated_at = now(), version = version + 1
                 WHERE id = :id AND version = :version
                 """)
-                .param("status", a.status().name()).param("reason", a.disabledReason())
+                .param("status", a.status().name()).param("reason", a.disabledReason()).param("note", a.disabledNote())
                 .param("lastLogin", ts(a.lastLoginAt())).param("deletedAt", ts(a.deletedAt()))
                 .param("id", a.id()).param("version", a.version()).update();
         if (updated == 0) {
@@ -152,7 +152,7 @@ public class JdbcUserAccountRepository implements UserAccountRepository {
                         r.getBytes("value_enc"), r.getInt("enc_key_version"), r.getBoolean("is_primary"),
                         instant(r.getTimestamp("verified_at")), instant(r.getTimestamp("deleted_at")))).list();
         return UserAccount.reconstitute(id, rs.getInt("tenant_id"), AccountStatus.valueOf(rs.getString("status")),
-                rs.getString("disabled_reason"), instant(rs.getTimestamp("last_login_at")),
+                rs.getString("disabled_reason"), rs.getString("disabled_note"), instant(rs.getTimestamp("last_login_at")),
                 instant(rs.getTimestamp("created_at")), instant(rs.getTimestamp("deleted_at")),
                 rs.getLong("version"), identifiers);
     }

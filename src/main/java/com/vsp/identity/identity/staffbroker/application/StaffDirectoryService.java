@@ -146,7 +146,7 @@ public class StaffDirectoryService implements StaffDirectoryApi {
         var pending = rbac.requests(staffTenant, new com.vsp.identity.rbac.api.RequestQuery("PENDING", userId, null));
         return new StaffDetail(userId, profile == null ? null : profile.employeeCode(),
                 profile == null ? null : cipher.decrypt(profile.displayNameEnc(), profile.encKeyVersion()),
-                profile == null ? null : profile.departmentCode(), account.status(), account.disabledReason(),
+                profile == null ? null : profile.departmentCode(), account.status(), account.disabledReason(), account.disabledNote(),
                 account.lastLoginAt(), account.createdAt(), federation.isLinked(userId, PROVIDER), roleViews, pending);
     }
 
