@@ -87,7 +87,8 @@ class ApplicationMigrationIntegrationTest {
                 WHERE a.app_code = 'ticket'""").query(String.class).list())
                 .containsExactlyInAnyOrderElementsOf(TICKET_ROLES);
         assertThat(jdbc.sql("SELECT app_code FROM identity.application").query(String.class).list())
-                .containsExactlyInAnyOrder("identity", "ticket", "notification", "file", "catalog", "job");
+                .containsExactlyInAnyOrder("identity", "ticket", "notification", "file", "catalog", "job",
+                        "customer");
     }
 
     @Test
@@ -219,6 +220,24 @@ class ApplicationMigrationIntegrationTest {
         assertThat(isSensitive("FILE_ADMIN")).isTrue();
         assertThat(isSensitive("FILE_VIEWER")).isFalse();
         assertThat(scopeKeys("FILE_ADMIN")).isEmpty();
+    }
+
+    @Test
+    void seed_role_customer_dung_ma_tran() {
+        assertThat(permissionsOf("CUSTOMER_CARE_AGENT"))
+                .containsExactlyInAnyOrder("customer.account.view", "customer.account.manage");
+        assertThat(permissionsOf("CUSTOMER_STATS_ANALYST"))
+                .containsExactlyInAnyOrder("customer.stats.view", "customer.export.request");
+        assertThat(permissionsOf("CUSTOMER_STATS_APPROVER"))
+                .containsExactlyInAnyOrder("customer.stats.view", "customer.export.approve");
+        assertThat(permissionsOf("CUSTOMER_ADMIN")).containsExactlyInAnyOrder("customer.account.view",
+                "customer.account.manage", "customer.stats.view", "customer.export.request", "customer.export.approve");
+        for (String role : List.of("CUSTOMER_CARE_AGENT", "CUSTOMER_STATS_ANALYST", "CUSTOMER_STATS_APPROVER",
+                "CUSTOMER_ADMIN")) {
+            assertThat(appOfRole(role)).as(role).isEqualTo("customer");
+            assertThat(scopeKeys(role)).as(role).isEmpty();
+            assertThat(isSensitive(role)).as(role).isEqualTo("CUSTOMER_ADMIN".equals(role));
+        }
     }
 
     @Test
