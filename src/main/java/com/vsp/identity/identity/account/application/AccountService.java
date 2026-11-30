@@ -65,8 +65,8 @@ public class AccountService implements AccountApi {
     private final boolean consentCatalogCheck;
 
     /**
-     * @param consentCatalogCheck {@code false}: bỏ qua đối chiếu với danh mục passenger (mã lạ, phiên bản, mục bắt
-     *                            buộc), chỉ kiểm định dạng. TODO(consent-catalog): bật lại khi passenger cài
+     * @param consentCatalogCheck {@code false}: bỏ qua đối chiếu với danh mục customer-service (mã lạ, phiên bản, mục bắt
+     *                            buộc), chỉ kiểm định dạng. TODO(consent-catalog): bật lại khi customer-service cài
      *                            {@code GET /internal/v1/consent-purposes} và API danh mục công khai cho client.
      */
     public AccountService(UserAccountRepository repository, TenantApi tenants, PiiCipherPort cipher,

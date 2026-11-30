@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties(prefix = "identity")
 public record IdentityProperties(String env, Social social, Partner partner, Pii pii, Jwt jwt, Otp otp, Sms sms, Notification notification,
-                                 Passenger passenger) {
+                                 Customer customer) {
 
     /**
      * Đăng nhập mạng xã hội trên app. {@code clientIds}: client id của app (Android, iOS, web) được chấp nhận trong
@@ -47,11 +47,11 @@ public record IdentityProperties(String env, Social social, Partner partner, Pii
     }
 
     /**
-     * Passenger là chủ danh mục consent. {@code baseUrl} có giá trị thì gọi passenger (có cache); để trống thì dùng
+     * customer-service là chủ danh mục consent. {@code baseUrl} có giá trị thì gọi customer-service (có cache); để trống thì dùng
      * {@code consents} cố định, chỉ cho local/dev. {@code consentCheckEnabled=false} tạm bỏ đối chiếu consent với
      * danh mục (TODO(consent-catalog)); mặc định bật.
      */
-    public record Passenger(String baseUrl, List<Purpose> consents, Boolean consentCheck) {
+    public record Customer(String baseUrl, List<Purpose> consents, Boolean consentCheck) {
 
         public boolean consentCheckEnabled() {
             return consentCheck == null || consentCheck;

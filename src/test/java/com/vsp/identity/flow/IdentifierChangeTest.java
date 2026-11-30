@@ -50,7 +50,7 @@ class IdentifierChangeTest {
 
         assertThat(w.accounts.findByPhone("CUSTOMER", NEW_PHONE)).get().extracting(a -> a.id()).isEqualTo(userId);
         assertThat(w.accounts.findByPhone("CUSTOMER", OLD_PHONE)).isEmpty();
-        assertThat(w.accounts.contactsOf(userId, "passenger").phone()).isEqualTo("+84987654321");
+        assertThat(w.accounts.contactsOf(userId, "customer").phone()).isEqualTo("+84987654321");
         assertThat(w.outbox.messages).filteredOn(m -> m.topic().equals(Topics.CONTACT_CHANGED)).singleElement()
                 .satisfies(m -> assertThat(m.payload())
                         .isEqualTo(new ContactChangedPayload(userId, "PHONE", w.clock.instant())));
@@ -66,7 +66,7 @@ class IdentifierChangeTest {
         assertThat(w.sender.lastChannels).containsExactly("EMAIL");
         w.identifierChange.change(userId, justLoggedIn(), ContactType.EMAIL, "khach@example.com", w.sender.lastCode);
 
-        var contacts = w.accounts.contactsOf(userId, "passenger");
+        var contacts = w.accounts.contactsOf(userId, "customer");
         assertThat(contacts.email()).isEqualTo("khach@example.com");
         assertThat(contacts.phone()).isEqualTo("+84912345678");
         assertThat(w.outbox.messages).filteredOn(m -> m.topic().equals(Topics.CONTACT_CHANGED))

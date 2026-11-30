@@ -1,5 +1,7 @@
 # Hợp đồng: danh mục consent do passenger (BC-08) cung cấp
 
+> **Đổi tên:** BC-08 passenger nay là **customer-service** (`vsp-customer-service`): topic `customer.*` (vd `customer.pii.erased.v1`), CN mTLS `customer`, cấu hình identity `identity.customer.*`. Nội dung bên dưới giữ nguyên tên cũ cho đúng bối cảnh lúc viết.
+
 | | |
 |---|---|
 | Bên cung cấp | passenger (BC-08), chủ danh mục `consent_purpose` |

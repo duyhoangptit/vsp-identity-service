@@ -78,7 +78,7 @@ public final class Wiring {
         this(true);
     }
 
-    /** @param consentCatalogCheck {@code false}: như cấu hình tạm tắt đối chiếu consent với danh mục passenger */
+    /** @param consentCatalogCheck {@code false}: như cấu hình tạm tắt đối chiếu consent với danh mục customer-service */
     public Wiring(boolean consentCatalogCheck) {
         uow.register(accountRepository, sessionRepository, credentialRepository, outbox, federation, deviceRepository,
                 policyRepository);

@@ -12,7 +12,7 @@ import com.vsp.identity.shared.kernel.DomainException;
 import com.vsp.identity.shared.kernel.IdentityError;
 
 /**
- * Cache danh mục consent: làm mới sau {@code ttl}; nếu passenger lỗi thì dùng bản cũ tối đa {@code maxStale},
+ * Cache danh mục consent: làm mới sau {@code ttl}; nếu customer-service lỗi thì dùng bản cũ tối đa {@code maxStale},
  * quá hạn đó (hoặc chưa có cache) thì fail-closed bằng DEPENDENCY_UNAVAILABLE.
  */
 public class CachingConsentCatalog implements ConsentCatalogPort {
@@ -57,7 +57,7 @@ public class CachingConsentCatalog implements ConsentCatalogPort {
         } catch (DomainException e) {
             if (e.error() == IdentityError.DEPENDENCY_UNAVAILABLE && current != null
                     && now.isBefore(current.fetchedAt().plus(maxStale))) {
-                LOG.warn("Passenger không trả lời, dùng danh mục consent cũ");
+                LOG.warn("customer-service không trả lời, dùng danh mục consent cũ");
                 return current.purposes();
             }
             throw e;

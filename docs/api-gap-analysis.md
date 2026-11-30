@@ -79,7 +79,7 @@ Relay outbox cũng đang chạy trong service (`TODO(job-service)` ở `OutboxRe
 | Đội | Việc |
 |---|---|
 | notification (BC-17) | Xác nhận topic gộp `notification.otp.requested.v1` và schema; mã hoá JWE `recipient`/`parameters` (`docs/proposals/notification-otp-jwe-encryption.md`); `template_id`, `source_service`; `trace_id` lấy từ `X-Correlation-Id` (`TODO(notification-trace)`); phản hồi lỗi giao tin |
-| passenger (BC-08) | Schema `passenger.pii.erased.v1` (`TODO(contract)`); cài `GET /internal/v1/consent-purposes` (`docs/passenger/consent-purposes-contract.md`) |
+| passenger (BC-08) | Schema `passenger.pii.erased.v1` (`TODO(contract)`); cài `GET /internal/v1/consent-purposes` (`docs/customer/consent-purposes-contract.md`) |
 | pos (BC-10) | Schema `pos.shift.closed.v1`: ca nhiều nhân viên gửi mảng hay mỗi người một sự kiện (`TODO(contract)`) |
 | Platform | Hai migration `platform` mới (`V202610232200`, `V202610232250`); khi có `platform-*` thì thay lớp tương đương trong `shared` |
 | Hạ tầng | Vault (D-6), Redis Identity riêng (D-5), truststore/chứng chỉ service cho mTLS |

@@ -16,7 +16,7 @@ import com.vsp.identity.shared.kernel.IdentityError;
 import com.vsp.identity.shared.port.RateLimiterPort;
 
 /**
- * Passenger lấy SĐT và email một lần sau {@code identity.user.registered.v1} (CLAUDE.md mục 2.3, 8.3). Người gọi được
+ * customer-service lấy SĐT và email một lần sau {@code identity.user.registered.v1} (CLAUDE.md mục 2.3, 8.3). Người gọi được
  * xác thực bằng chứng chỉ client (mTLS) ở {@code IdentitySecurityConfig}; ở đây giới hạn tốc độ theo từng service để
  * một service bị chiếm không rút PII hàng loạt (mục 10.5).
  */

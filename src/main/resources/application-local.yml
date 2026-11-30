@@ -10,14 +10,14 @@ springdoc:
     enabled: true
     path: /swagger-ui.html
 identity:
-  passenger:
-    # Danh mục tạm cho máy dev khi chưa có passenger. Mã và phiên bản là GIÁ TRỊ GIẢ ĐỊNH, thay bằng danh mục thật
-    # (identity.passenger.base-url) ở môi trường khác.
+  customer:
+    # Danh mục tạm cho máy dev, chỉ dùng khi base-url rỗng. Mã và phiên bản là GIÁ TRỊ GIẢ ĐỊNH; base-url (customer-service
+    # local cổng 8086) được ưu tiên khi bật consent-check.
     consents:
       - { code: TERMS_OF_SERVICE, required: true, policy-version: v1 }
       - { code: PRIVACY_POLICY, required: true, policy-version: v1 }
       - { code: MARKETING, required: false, policy-version: v1 }
-    base-url: http://localhost:8080/v1/passenger
+    base-url: http://localhost:8086
   sms:
     provider: log
   sso:

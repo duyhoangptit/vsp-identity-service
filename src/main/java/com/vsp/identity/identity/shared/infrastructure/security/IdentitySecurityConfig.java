@@ -29,7 +29,7 @@ import com.vsp.identity.token.api.VerificationKeysApi;
  * Resource server cho các endpoint cần biết người gọi (/me/*, /logout, backoffice sau này). Mặc định mọi đường dẫn
  * đều phải đăng nhập; chỉ các đường dẫn công khai dưới đây được mở. {@code /internal/**} chỉ nhận chứng chỉ client
  * (mTLS): mỗi endpoint mở cho các CN khai trong {@code identity.internal.<endpoint>-callers} (mặc định rỗng là chưa ai
- * gọi được, trừ contacts cho passenger), đường dẫn nội bộ khác đóng hẳn. Yêu cầu TLS bật {@code client-auth} ở môi
+ * gọi được, trừ contacts cho customer-service), đường dẫn nội bộ khác đóng hẳn. Yêu cầu TLS bật {@code client-auth} ở môi
  * trường thật.
  */
 @Configuration
@@ -54,7 +54,7 @@ public class IdentitySecurityConfig {
     /** Danh tính service từ CN của chứng chỉ client; chỉ các CN khai trong cấu hình mới có quyền. */
     @Bean
     UserDetailsService serviceDirectory(
-            @Value("${identity.internal.contacts-callers:passenger}") List<String> contactsCallers,
+            @Value("${identity.internal.contacts-callers:customer}") List<String> contactsCallers,
             @Value("${identity.internal.session-revoke-callers:}") List<String> sessionRevokeCallers,
             @Value("${identity.internal.introspect-callers:}") List<String> introspectCallers,
             @Value("${identity.internal.authz-context-callers:}") List<String> authzContextCallers,

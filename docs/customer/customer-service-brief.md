@@ -1,5 +1,7 @@
 # passenger-service (BC-08): phần tích hợp với identity-service
 
+> **Đổi tên:** BC-08 passenger nay là **customer-service** (`vsp-customer-service`): topic `customer.*` (vd `customer.pii.erased.v1`), CN mTLS `customer`, cấu hình identity `identity.customer.*`. Nội dung bên dưới giữ nguyên tên cũ cho đúng bối cảnh lúc viết.
+
 > Tài liệu này là đầu vào để sinh project passenger sau khi identity-service hoàn thành. Nó chỉ mô tả **phần passenger phải làm để khớp với Identity** (nguồn: `CLAUDE.md` mục 2, 9 và mã đang chạy của identity-service). Nghiệp vụ nội bộ khác của passenger (danh bạ hành khách thường dùng, đơn hàng, giá theo năm sinh…) thuộc tài liệu baseline BC-08, không lặp lại ở đây.
 >
 > Ký hiệu: **[Identity có]** là phần đã cài ở identity-service và đã chạy thử; **[Identity thiếu]** là phần Identity còn nợ passenger (xem `docs/api-gap-analysis.md`).
@@ -78,7 +80,7 @@ Chưa được cài ở identity-service. Hợp đồng theo `CLAUDE.md` mục 8
 
 ### 5.1 `GET /internal/v1/consent-purposes` — danh mục consent cho Identity
 
-Identity gọi để kiểm consent lúc đăng ký. Hợp đồng đầy đủ, schema, lỗi, nghiệm thu, OpenAPI: **`docs/passenger/consent-purposes-contract.md`**. Identity phía client đã sẵn sàng (cache 5 phút, dùng bản cũ tối đa 1 giờ, sau đó `/register` trả 503).
+Identity gọi để kiểm consent lúc đăng ký. Hợp đồng đầy đủ, schema, lỗi, nghiệm thu, OpenAPI: **`docs/customer/consent-purposes-contract.md`**. Identity phía client đã sẵn sàng (cache 5 phút, dùng bản cũ tối đa 1 giờ, sau đó `/register` trả 503).
 
 ### 5.2 `PUT /api/v1/me/profile` — họ tên và hồ sơ cơ bản
 

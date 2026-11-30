@@ -3,7 +3,7 @@ package com.vsp.identity.account.api;
 import java.util.UUID;
 
 /**
- * Xoá dữ liệu đăng nhập của khách theo yêu cầu NĐ13. Luôn bắt đầu từ passenger ({@code passenger.pii.erased.v1});
+ * Xoá dữ liệu đăng nhập của khách theo yêu cầu NĐ13. Luôn bắt đầu từ customer-service ({@code customer.pii.erased.v1});
  * Identity không tự khởi xướng (CLAUDE.md mục 2.5).
  */
 public interface AccountErasureApi {

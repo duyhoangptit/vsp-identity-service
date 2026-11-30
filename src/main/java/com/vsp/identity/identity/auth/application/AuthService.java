@@ -117,7 +117,7 @@ public class AuthService implements AuthApi {
         String phone = PhoneNumber.parse(command.phone()).e164();
         String key = accounts.identifierKey(command.tenantCode(), phone);
         TenantView tenant = tenants.requireByCode(command.tenantCode());
-        // Kiểm consent trước khi tiêu thụ OTP/vé: lỗi dữ liệu hay passenger lỗi không làm mất bằng chứng SĐT.
+        // Kiểm consent trước khi tiêu thụ OTP/vé: lỗi dữ liệu hay customer-service lỗi không làm mất bằng chứng SĐT.
         accounts.validateConsents(command.consents());
         // Băm trước transaction và trước khi tiêu thụ OTP: mật khẩu yếu không làm mất bằng chứng SĐT.
         PasswordHash password = command.password() == null ? null : credentials.hash(command.password());

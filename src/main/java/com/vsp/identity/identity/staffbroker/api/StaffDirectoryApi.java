@@ -10,7 +10,7 @@ import java.util.UUID;
 
 /**
  * Danh bạ nhân viên cho màn quản trị ({@code GET/POST /api/v1/admin/users}, CLAUDE.md mục 8.2). Chỉ realm nhân viên;
- * tìm khách hàng không thuộc Identity (hồ sơ khách ở passenger).
+ * tìm khách hàng không thuộc Identity (hồ sơ khách ở customer-service).
  */
 public interface StaffDirectoryApi {
 

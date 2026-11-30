@@ -12,7 +12,7 @@ import com.vsp.identity.shared.kernel.IdentityError;
 
 /**
  * Aggregate tài khoản đăng nhập. Chỉ chứa trạng thái và định danh, không chứa hồ sơ cá nhân
- * (họ tên, ngày sinh, CCCD, consent, KYC thuộc passenger, xem CLAUDE.md mục 2).
+ * (họ tên, ngày sinh, CCCD, consent, KYC thuộc customer-service, xem CLAUDE.md mục 2).
  */
 public final class UserAccount {
 

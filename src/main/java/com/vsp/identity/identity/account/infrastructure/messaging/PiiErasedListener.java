@@ -9,10 +9,10 @@ import tools.jackson.databind.json.JsonMapper;
 import com.vsp.identity.account.api.AccountErasureApi;
 
 /**
- * Nghe {@code <env>.passenger.pii.erased.v1} và ẩn danh hoá tài khoản Identity tương ứng.
+ * Nghe {@code <env>.customer.pii.erased.v1} và ẩn danh hoá tài khoản Identity tương ứng.
  * <p>
- * Hợp đồng tối thiểu Identity đọc: {@code userRef} (uuid, = {@code passenger.user_ref}; null khi hành khách không có
- * tài khoản thì bỏ qua). TODO(contract): chốt schema đầy đủ với passenger (docs/passenger/passenger-service-brief.md).
+ * Hợp đồng tối thiểu Identity đọc: {@code userRef} (uuid, = {@code customer.user_ref}; null khi hành khách không có
+ * tài khoản thì bỏ qua). TODO(contract): chốt schema đầy đủ với customer-service (docs/customer/customer-service-brief.md).
  * Lỗi tạm thời (DB, Redis) được thử lại theo error handler; message sai định dạng ({@link IllegalArgumentException})
  * vào DLT ngay. Không log nội dung message.
  */
@@ -30,15 +30,15 @@ public class PiiErasedListener {
 
     @KafkaListener(id = "identity-pii-erased",
             topics = "#{T(com.vsp.identity.shared.kernel.Topics).qualified('${identity.env}', "
-                    + "T(com.vsp.identity.shared.kernel.Topics).PASSENGER_PII_ERASED)}")
+                    + "T(com.vsp.identity.shared.kernel.Topics).CUSTOMER_PII_ERASED)}")
     public void onMessage(String message) {
         UUID userId = userRef(message);
         if (userId == null) {
-            LOG.debug("passenger.pii.erased không có userRef (hành khách không có tài khoản), bỏ qua");
+            LOG.debug("customer.pii.erased không có userRef (hành khách không có tài khoản), bỏ qua");
             return;
         }
         var outcome = erasure.erase(userId);
-        LOG.info("Xử lý passenger.pii.erased: uid={} kết quả={}", userId, outcome);
+        LOG.info("Xử lý customer.pii.erased: uid={} kết quả={}", userId, outcome);
     }
 
     UUID userRef(String message) {
@@ -46,7 +46,7 @@ public class PiiErasedListener {
         try {
             node = json.readTree(message);
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException("passenger.pii.erased không phải JSON hợp lệ");
+            throw new IllegalArgumentException("customer.pii.erased không phải JSON hợp lệ");
         }
         JsonNode ref = node == null ? null : node.get("userRef");
         if (ref == null || ref.isNull()) {
@@ -55,7 +55,7 @@ public class PiiErasedListener {
         try {
             return UUID.fromString(ref.asString());
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException("passenger.pii.erased có userRef không phải uuid");
+            throw new IllegalArgumentException("customer.pii.erased có userRef không phải uuid");
         }
     }
 }

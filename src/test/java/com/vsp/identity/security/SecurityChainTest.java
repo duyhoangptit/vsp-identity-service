@@ -416,11 +416,11 @@ class SecurityChainTest {
     }
 
     @Test
-    void contacts_cho_passenger_co_chung_chi_hop_le() throws Exception {
+    void contacts_cho_customer_co_chung_chi_hop_le() throws Exception {
         when(limiter.tryAcquire(any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(true);
-        when(accounts.contactsOf(uid, "passenger")).thenReturn(new ContactsView(uid, "+84912345678", null));
+        when(accounts.contactsOf(uid, "customer")).thenReturn(new ContactsView(uid, "+84912345678", null));
 
-        mvc.perform(get("/internal/v1/users/" + uid + "/contacts").with(clientCert("CN=passenger,O=hsr")))
+        mvc.perform(get("/internal/v1/users/" + uid + "/contacts").with(clientCert("CN=customer,O=hsr")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.phone").value("+84912345678"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
@@ -452,7 +452,7 @@ class SecurityChainTest {
     void contacts_vuot_gioi_han_tra_429() throws Exception {
         when(limiter.tryAcquire(any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(false);
 
-        mvc.perform(get("/internal/v1/users/" + uid + "/contacts").with(clientCert("CN=passenger")))
+        mvc.perform(get("/internal/v1/users/" + uid + "/contacts").with(clientCert("CN=customer")))
                 .andExpect(status().isTooManyRequests());
         verify(accounts, never()).contactsOf(any(), any());
     }
@@ -536,7 +536,7 @@ class SecurityChainTest {
 
     @Test
     void customers_service_khac_hoac_token_nguoi_dung_bi_chan() throws Exception {
-        mvc.perform(get("/internal/v1/customers/" + uid).with(clientCert("CN=passenger")))
+        mvc.perform(get("/internal/v1/customers/" + uid).with(clientCert("CN=fraud")))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/internal/v1/customers/" + uid).with(clientCert("CN=pos")))
                 .andExpect(status().isUnauthorized());
@@ -552,7 +552,7 @@ class SecurityChainTest {
 
     @Test
     void internal_khac_van_dong() throws Exception {
-        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").with(clientCert("CN=passenger")))
+        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").with(clientCert("CN=customer")))
                 .andExpect(status().is4xxClientError());
     }
 
@@ -899,7 +899,7 @@ class SecurityChainTest {
 
     @Test
     void thu_hoi_phien_noi_bo_service_khac_hoac_token_nguoi_dung_bi_chan() throws Exception {
-        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").with(clientCert("CN=passenger")))
+        mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").with(clientCert("CN=customer")))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/internal/v1/sessions/" + sid + "/revoke").header("Authorization", bearer(valid())))
                 .andExpect(status().isForbidden());
@@ -948,7 +948,7 @@ class SecurityChainTest {
 
     @Test
     void introspect_service_khong_duoc_phep_bi_chan() throws Exception {
-        introspect(valid(), "passenger").andExpect(status().isForbidden());
+        introspect(valid(), "customer").andExpect(status().isForbidden());
     }
 
     @Test
@@ -969,7 +969,7 @@ class SecurityChainTest {
 
     @Test
     void authz_context_service_khong_duoc_phep_bi_chan() throws Exception {
-        mvc.perform(get("/internal/v1/users/" + uid + "/authz-context").with(clientCert("CN=passenger")))
+        mvc.perform(get("/internal/v1/users/" + uid + "/authz-context").with(clientCert("CN=customer")))
                 .andExpect(status().isForbidden());
         verify(rbac, never()).authzContext(any());
     }

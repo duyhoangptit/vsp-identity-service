@@ -18,13 +18,13 @@ import com.vsp.identity.shared.kernel.IdentityError;
 
 class HttpConsentCatalogTest {
 
-    private final RestClient.Builder builder = RestClient.builder().baseUrl("http://passenger.test");
+    private final RestClient.Builder builder = RestClient.builder().baseUrl("http://customer.test");
     private final MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
     private final HttpConsentCatalog catalog = new HttpConsentCatalog(builder.build());
 
     @Test
-    void doc_danh_muc_tu_endpoint_noi_bo_cua_passenger() {
-        server.expect(requestTo("http://passenger.test/internal/v1/consent-purposes"))
+    void doc_danh_muc_tu_endpoint_noi_bo_cua_customer() {
+        server.expect(requestTo("http://customer.test/internal/v1/consent-purposes"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess("""
                         [{"purposeCode":"TERMS_OF_SERVICE","required":true,"policyVersion":"2026-10"},
@@ -35,8 +35,8 @@ class HttpConsentCatalogTest {
     }
 
     @Test
-    void passenger_tra_loi_5xx_thi_dependency_unavailable() {
-        server.expect(requestTo("http://passenger.test/internal/v1/consent-purposes"))
+    void customer_tra_loi_5xx_thi_dependency_unavailable() {
+        server.expect(requestTo("http://customer.test/internal/v1/consent-purposes"))
                 .andRespond(withServerError());
         assertThatThrownBy(catalog::activePurposes).isInstanceOfSatisfying(DomainException.class,
                 e -> assertThat(e.error()).isEqualTo(IdentityError.DEPENDENCY_UNAVAILABLE));
@@ -44,7 +44,7 @@ class HttpConsentCatalogTest {
 
     @Test
     void phan_hoi_rong_hoac_khong_phai_json_hop_le_cung_la_dependency_unavailable() {
-        server.expect(requestTo("http://passenger.test/internal/v1/consent-purposes"))
+        server.expect(requestTo("http://customer.test/internal/v1/consent-purposes"))
                 .andRespond(withSuccess("khong phai json", MediaType.APPLICATION_JSON));
         assertThatThrownBy(catalog::activePurposes).isInstanceOfSatisfying(DomainException.class,
                 e -> assertThat(e.error()).isEqualTo(IdentityError.DEPENDENCY_UNAVAILABLE));

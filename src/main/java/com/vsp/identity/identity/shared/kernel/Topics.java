@@ -21,8 +21,8 @@ public final class Topics {
     public static final String USER_ERASED = "identity.user.erased.v1";
     public static final String USER_PROVISIONED = "identity.user.provisioned.v1";
     public static final String CONTACT_CHANGED = "identity.user.contact_changed.v1";
-    /** Passenger phát khi xoá dữ liệu cá nhân theo NĐ13; identity nghe để ẩn danh hoá tài khoản. */
-    public static final String PASSENGER_PII_ERASED = "passenger.pii.erased.v1";
+    /** customer-service phát khi xoá dữ liệu cá nhân theo NĐ13; identity nghe để ẩn danh hoá tài khoản. */
+    public static final String CUSTOMER_PII_ERASED = "customer.pii.erased.v1";
     /** POS (BC-10) phát khi chốt ca; identity nghe để thu hồi phiên POS của nhân viên ca đó (BR-101). */
     public static final String POS_SHIFT_CLOSED = "pos.shift.closed.v1";
     public static final String LOGIN_SUCCEEDED = "identity.auth.login_succeeded.v1";

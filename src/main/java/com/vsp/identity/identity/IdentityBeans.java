@@ -295,7 +295,7 @@ public class IdentityBeans {
                               ConsentCatalogPort consentCatalog, OutboxPort outbox, UnitOfWorkPort uow,
                               SessionApi sessions, IdentityProperties props, Clock clock) {
         return new AccountService(repository, tenants, cipher, consentCatalog, outbox, uow, sessions, clock,
-                props.passenger() == null || props.passenger().consentCheckEnabled());
+                props.customer() == null || props.customer().consentCheckEnabled());
     }
 
     @Bean
@@ -310,26 +310,26 @@ public class IdentityBeans {
 
     @Bean
     ConsentCatalogPort consentCatalog(IdentityProperties props, Clock clock) {
-        var passenger = props.passenger();
-        if (passenger != null && !passenger.consentCheckEnabled()) {
+        var customer = props.customer();
+        if (customer != null && !customer.consentCheckEnabled()) {
             // TODO(consent-catalog): tạm tắt đối chiếu consent, không cần danh mục.
             return new StaticConsentCatalog(List.of());
         }
-        if (passenger != null && passenger.baseUrl() != null && !passenger.baseUrl().isBlank()) {
-            // TODO(mtls): gắn SSL bundle của service để gọi passenger bằng mTLS (CLAUDE.md mục 8.3).
+        if (customer != null && customer.baseUrl() != null && !customer.baseUrl().isBlank()) {
+            // TODO(mtls): gắn SSL bundle của service để gọi customer-service bằng mTLS (CLAUDE.md mục 8.3).
             var factory = new SimpleClientHttpRequestFactory();
             factory.setConnectTimeout(Duration.ofSeconds(1));
             factory.setReadTimeout(Duration.ofSeconds(2));
-            RestClient client = RestClient.builder().baseUrl(passenger.baseUrl()).requestFactory(factory).build();
+            RestClient client = RestClient.builder().baseUrl(customer.baseUrl()).requestFactory(factory).build();
             return new CachingConsentCatalog(new HttpConsentCatalog(client), clock, Duration.ofMinutes(5),
                     Duration.ofHours(1));
         }
-        if (passenger != null && passenger.consents() != null && !passenger.consents().isEmpty()) {
-            return new StaticConsentCatalog(passenger.consents().stream()
+        if (customer != null && customer.consents() != null && !customer.consents().isEmpty()) {
+            return new StaticConsentCatalog(customer.consents().stream()
                     .map(p -> new ConsentPurpose(p.code(), p.required(), p.policyVersion())).toList());
         }
         throw new IllegalStateException(
-                "Thiếu identity.passenger.base-url (hoặc identity.passenger.consents cho local): không có danh mục consent");
+                "Thiếu identity.customer.base-url (hoặc identity.customer.consents cho local): không có danh mục consent");
     }
 
     // ---- mfa

@@ -9,7 +9,7 @@ import com.vsp.identity.shared.kernel.BatchResult;
 public interface AccountApi {
 
     /**
-     * Kiểm tra consent người dùng gửi với danh mục của passenger: đủ mục bắt buộc, đúng phiên bản hiện hành, không
+     * Kiểm tra consent người dùng gửi với danh mục của customer-service: đủ mục bắt buộc, đúng phiên bản hiện hành, không
      * trùng, không mã lạ. Trả danh sách đã chuẩn hoá với {@code acceptedAt} do server đặt.
      *
      * @throws com.vsp.identity.shared.kernel.DomainException CONSENT_REQUIRED, VALIDATION_FAILED hoặc
@@ -37,7 +37,7 @@ public interface AccountApi {
 
     /**
      * Tạo tài khoản liên kết IdP ngoài (nhân viên SSO lần đầu). Không phát {@code identity.user.registered.v1}
-     * (sự kiện đó dành cho khách, passenger tiêu thụ). Gọi trong transaction của use case.
+     * (sự kiện đó dành cho khách, customer-service tiêu thụ). Gọi trong transaction của use case.
      */
     AccountView createFederatedAccount(String tenantCode);
 
@@ -98,7 +98,7 @@ public interface AccountApi {
     void enable(UUID userId, UUID enabledBy);
 
     /**
-     * Giải mã SĐT và email của một tài khoản cho service được phép (passenger). Ghi sự kiện audit trong cùng
+     * Giải mã SĐT và email của một tài khoản cho service được phép (customer-service). Ghi sự kiện audit trong cùng
      * transaction và fail-closed: không ghi được audit thì không trả dữ liệu.
      *
      * @param caller danh tính service gọi (từ chứng chỉ client), dùng cho audit

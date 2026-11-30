@@ -119,7 +119,7 @@ class RegistrationConsentTest {
     }
 
     @Test
-    void passenger_loi_thi_dang_ky_tra_503_va_khong_tieu_thu_otp() {
+    void customer_loi_thi_dang_ky_tra_503_va_khong_tieu_thu_otp() {
         w.consentCatalog.failure = new DomainException(IdentityError.DEPENDENCY_UNAVAILABLE);
         requestOtp();
         String code = w.sender.lastCode;

@@ -30,7 +30,7 @@ class CachingConsentCatalogTest {
             new CachingConsentCatalog(source, clock, Duration.ofMinutes(5), Duration.ofHours(1));
 
     @Test
-    void trong_5_phut_chi_goi_passenger_mot_lan() {
+    void trong_5_phut_chi_goi_customer_mot_lan() {
         catalog.activePurposes();
         clock.advance(Duration.ofMinutes(4));
         catalog.activePurposes();
@@ -47,7 +47,7 @@ class CachingConsentCatalogTest {
     }
 
     @Test
-    void passenger_loi_thi_dung_ban_cu_toi_da_mot_gio() {
+    void customer_loi_thi_dung_ban_cu_toi_da_mot_gio() {
         catalog.activePurposes();
         down = true;
         clock.advance(Duration.ofMinutes(30));
@@ -58,7 +58,7 @@ class CachingConsentCatalogTest {
     }
 
     @Test
-    void chua_co_cache_ma_passenger_loi_thi_fail_closed() {
+    void chua_co_cache_ma_customer_loi_thi_fail_closed() {
         down = true;
         assertThatThrownBy(catalog::activePurposes).isInstanceOfSatisfying(DomainException.class,
                 e -> assertThat(e.error()).isEqualTo(IdentityError.DEPENDENCY_UNAVAILABLE));

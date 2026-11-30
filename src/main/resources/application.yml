@@ -85,9 +85,11 @@ identity:
       role: ${IDENTITY_VAULT_K8S_ROLE:identity-service}
     transit-mount: identity-transit             # mount riêng của identity (policy ở deploy/local/vault-init.sh)
     key-prefix: identity-jwt-                   # tên khoá Transit: <key-prefix><tenant>
-  passenger:
-    # TODO(consent-catalog): tạm tắt đối chiếu consent với danh mục passenger (chỉ kiểm định dạng) cho tới khi
-    # passenger cài GET /internal/v1/consent-purposes. Bật lại (true) trước khi lên môi trường thật.
+  customer:
+    # Danh mục consent do customer-service làm chủ (GET /internal/v1/consent-purposes, đã có ở customer-service).
+    base-url: ${IDENTITY_CUSTOMER_BASE_URL:}
+    # TODO(consent-catalog): tạm tắt đối chiếu consent với danh mục (chỉ kiểm định dạng). Bật lại (true) trước khi lên
+    # môi trường thật, cùng IDENTITY_CUSTOMER_BASE_URL và mTLS tới customer-service.
     consent-check: ${IDENTITY_CONSENT_CHECK:false}
   sms:
     provider: ${IDENTITY_SMS_PROVIDER:log}   # log | kafka (gửi lệnh sang hệ thống notification)
@@ -111,7 +113,7 @@ identity:
     source-service: identity_service         # TODO(notification-contract): chờ giá trị hệ thống vệ tinh chấp nhận
   internal:
     # CN chứng chỉ client được gọi từng API nội bộ (mTLS). Rỗng = chưa ai gọi được. TODO: chốt danh sách service.
-    contacts-callers: passenger
+    contacts-callers: ${IDENTITY_INTERNAL_CONTACTS_CALLERS:customer}
     session-revoke-callers: ${IDENTITY_INTERNAL_SESSION_REVOKE_CALLERS:}
     introspect-callers: ${IDENTITY_INTERNAL_INTROSPECT_CALLERS:}
     authz-context-callers: ${IDENTITY_INTERNAL_AUTHZ_CONTEXT_CALLERS:}

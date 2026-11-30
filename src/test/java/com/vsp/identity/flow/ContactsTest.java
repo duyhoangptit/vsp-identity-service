@@ -24,10 +24,10 @@ class ContactsTest {
     }
 
     @Test
-    void passenger_lay_duoc_sdt_da_giai_ma_va_co_dau_vet_audit() {
+    void customer_lay_duoc_sdt_da_giai_ma_va_co_dau_vet_audit() {
         UUID userId = register();
 
-        var contacts = w.accounts.contactsOf(userId, "passenger");
+        var contacts = w.accounts.contactsOf(userId, "customer");
 
         assertThat(contacts.phone()).isEqualTo("+84912345678");
         assertThat(contacts.email()).isNull();
@@ -35,14 +35,14 @@ class ContactsTest {
         assertThat(audit).hasSize(1);
         assertThat(audit.get(0).payload()).isInstanceOfSatisfying(ContactsAccessedPayload.class, p -> {
             assertThat(p.userId()).isEqualTo(userId);
-            assertThat(p.caller()).isEqualTo("passenger");
+            assertThat(p.caller()).isEqualTo("customer");
         });
         assertThat(audit.get(0).payload().toString()).doesNotContain("912345678");
     }
 
     @Test
     void khong_co_tai_khoan_tra_not_found_va_khong_ghi_audit() {
-        assertThatThrownBy(() -> w.accounts.contactsOf(UUID.randomUUID(), "passenger"))
+        assertThatThrownBy(() -> w.accounts.contactsOf(UUID.randomUUID(), "customer"))
                 .isInstanceOfSatisfying(DomainException.class, e -> assertThat(e.error()).isEqualTo(IdentityError.NOT_FOUND));
         assertThat(w.outbox.count(Topics.CONTACTS_ACCESSED)).isZero();
     }
@@ -52,6 +52,6 @@ class ContactsTest {
         UUID userId = register();
         w.outbox.failOn(Topics.CONTACTS_ACCESSED);
 
-        assertThatThrownBy(() -> w.accounts.contactsOf(userId, "passenger")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> w.accounts.contactsOf(userId, "customer")).isInstanceOf(IllegalStateException.class);
     }
 }

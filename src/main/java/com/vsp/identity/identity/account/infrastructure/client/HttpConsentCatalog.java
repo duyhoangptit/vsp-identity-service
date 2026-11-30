@@ -10,7 +10,7 @@ import com.vsp.identity.account.domain.ConsentPurpose;
 import com.vsp.identity.shared.kernel.DomainException;
 import com.vsp.identity.shared.kernel.IdentityError;
 
-/** Đọc danh mục consent từ passenger: {@code GET /internal/v1/consent-purposes} (mTLS cấu hình ở RestClient). */
+/** Đọc danh mục consent từ customer-service: {@code GET /internal/v1/consent-purposes} (mTLS cấu hình ở RestClient). */
 public class HttpConsentCatalog implements ConsentCatalogPort {
 
     private static final Logger LOG = LoggerFactory.getLogger(HttpConsentCatalog.class);
@@ -35,7 +35,7 @@ public class HttpConsentCatalog implements ConsentCatalogPort {
             return body.stream().map(p -> new ConsentPurpose(p.purposeCode(), p.required(), p.policyVersion()))
                     .toList();
         } catch (RuntimeException e) {
-            LOG.warn("Không lấy được danh mục consent từ passenger: {}", e.getClass().getSimpleName());
+            LOG.warn("Không lấy được danh mục consent từ customer-service: {}", e.getClass().getSimpleName());
             throw new DomainException(IdentityError.DEPENDENCY_UNAVAILABLE);
         }
     }

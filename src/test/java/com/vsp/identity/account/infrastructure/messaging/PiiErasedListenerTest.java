@@ -20,15 +20,15 @@ class PiiErasedListenerTest {
     void co_user_ref_thi_xoa_tai_khoan() {
         UUID userId = UUID.randomUUID();
 
-        listener.onMessage("{\"eventId\":\"e1\",\"passengerId\":\"p1\",\"userRef\":\"" + userId + "\"}");
+        listener.onMessage("{\"eventId\":\"e1\",\"customerId\":\"c1\",\"userRef\":\"" + userId + "\"}");
 
         verify(erasure).erase(userId);
     }
 
     @Test
     void hanh_khach_khong_co_tai_khoan_thi_bo_qua() {
-        listener.onMessage("{\"eventId\":\"e1\",\"passengerId\":\"p1\",\"userRef\":null}");
-        listener.onMessage("{\"eventId\":\"e2\",\"passengerId\":\"p2\"}");
+        listener.onMessage("{\"eventId\":\"e1\",\"customerId\":\"c1\",\"userRef\":null}");
+        listener.onMessage("{\"eventId\":\"e2\",\"customerId\":\"c2\"}");
 
         verify(erasure, never()).erase(any());
     }
