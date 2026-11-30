@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import com.vsp.identity.account.api.UserDisabledPayload;
+import com.vsp.identity.account.api.UserEnabledPayload;
 import com.vsp.identity.auth.api.RegisterCommand;
 import com.vsp.identity.auth.api.RequestOtpCommand;
 import com.vsp.identity.shared.kernel.DomainException;
@@ -55,9 +56,26 @@ class AdminAccountTest {
         UUID userId = register();
         w.accounts.disable(userId, "x", admin);
 
-        w.accounts.enable(userId);
+        w.accounts.enable(userId, admin);
+        w.accounts.enable(userId, admin);
 
         assertThat(w.accounts.findById(userId)).get().extracting(a -> a.active()).isEqualTo(true);
+        var events = w.outbox.messages.stream().filter(m -> m.topic().equals(Topics.USER_ENABLED)).toList();
+        assertThat(events).hasSize(1);
+        assertThat(events.get(0).payload()).isInstanceOfSatisfying(UserEnabledPayload.class, p -> {
+            assertThat(p.userId()).isEqualTo(userId);
+            assertThat(p.enabledBy()).isEqualTo(admin);
+            assertThat(p.at()).isNotNull();
+        });
+    }
+
+    @Test
+    void kich_hoat_tai_khoan_dang_hoat_dong_khong_phat_su_kien() {
+        UUID userId = register();
+
+        w.accounts.enable(userId, admin);
+
+        assertThat(w.outbox.count(Topics.USER_ENABLED)).isZero();
     }
 
     @Test
@@ -65,6 +83,6 @@ class AdminAccountTest {
         assertThatThrownBy(() -> w.accounts.disable(UUID.randomUUID(), "x", admin))
                 .isInstanceOfSatisfying(DomainException.class,
                         e -> assertThat(e.error()).isEqualTo(IdentityError.NOT_FOUND));
-        assertThatThrownBy(() -> w.accounts.enable(UUID.randomUUID())).isInstanceOf(DomainException.class);
+        assertThatThrownBy(() -> w.accounts.enable(UUID.randomUUID(), admin)).isInstanceOf(DomainException.class);
     }
 }

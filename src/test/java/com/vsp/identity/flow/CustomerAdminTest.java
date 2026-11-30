@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import com.vsp.identity.account.api.ContactType;
 import com.vsp.identity.account.api.CustomerAccessedPayload;
+import com.vsp.identity.account.api.UserEnabledPayload;
 import com.vsp.identity.account.api.CustomerAdminApi.CustomerStatus;
 import com.vsp.identity.account.application.CustomerAdminService;
 import com.vsp.identity.auth.api.RegisterCommand;
@@ -149,6 +150,10 @@ class CustomerAdminTest {
         customers.enable(userId, AGENT);
 
         assertThat(customers.statuses(List.of(userId))).containsExactly(new CustomerStatus(userId, "ACTIVE"));
+        var events = w.outbox.messages.stream().filter(m -> m.topic().equals(Topics.USER_ENABLED)).toList();
+        assertThat(events).hasSize(1);
+        assertThat(events.get(0).payload()).isInstanceOfSatisfying(UserEnabledPayload.class,
+                p -> assertThat(p.enabledBy()).isEqualTo(AGENT));
     }
 
     @Test

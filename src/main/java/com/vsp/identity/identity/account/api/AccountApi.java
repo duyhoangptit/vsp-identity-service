@@ -88,8 +88,14 @@ public interface AccountApi {
      */
     BatchResult disableInactive(String tenantCode, java.time.Duration inactiveFor, int limit);
 
-    /** Kích hoạt lại tài khoản đang bị vô hiệu hoá. Phiên đã thu hồi không khôi phục. */
-    void enable(UUID userId);
+    /**
+     * Kích hoạt lại tài khoản đang bị vô hiệu hoá và phát {@code identity.user.enabled.v1} trong cùng transaction.
+     * Tài khoản không bị vô hiệu thì không làm gì, không phát sự kiện. Phiên đã thu hồi không khôi phục.
+     *
+     * @param enabledBy người thao tác
+     * @throws com.vsp.identity.shared.kernel.DomainException NOT_FOUND
+     */
+    void enable(UUID userId, UUID enabledBy);
 
     /**
      * Giải mã SĐT và email của một tài khoản cho service được phép (passenger). Ghi sự kiện audit trong cùng

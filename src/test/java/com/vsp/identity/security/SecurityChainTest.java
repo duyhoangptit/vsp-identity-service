@@ -597,7 +597,7 @@ class SecurityChainTest {
         mvc.perform(post("/api/v1/admin/users/" + target + "/roles/OPS_STAFF/recertify").header("Authorization", t))
                 .andExpect(status().isNotFound());
         verify(accounts, never()).disable(any(), any(), any());
-        verify(accounts, never()).enable(any());
+        verify(accounts, never()).enable(any(), any());
         verify(rbac, never()).assign(any());
         verify(rbac, never()).revoke(any(), any(), any(), any());
         verify(rbac, never()).recertify(any(), any(), any(), any());
@@ -642,7 +642,7 @@ class SecurityChainTest {
         grant();
         mvc.perform(post("/api/v1/admin/users/" + uid + "/enable").header("Authorization", bearer(valid())))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
-        verify(accounts, never()).enable(any());
+        verify(accounts, never()).enable(any(), any());
     }
 
     @Test
@@ -1672,7 +1672,7 @@ class SecurityChainTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"employeeCode\":\"NV001\",\"displayName\":\"A\"}"))
                 .andExpect(jsonPath("$.code").value("IDN-4034"));
-        verify(accounts, never()).enable(any());
+        verify(accounts, never()).enable(any(), any());
         verify(rbac, never()).assign(any());
         verify(rbac, never()).approve(any(), any());
         verify(directory, never()).provision(any());
@@ -1685,7 +1685,7 @@ class SecurityChainTest {
 
         mvc.perform(post("/api/v1/admin/users/" + target + "/enable")
                 .header("Authorization", bearer(loggedInMinutesAgo(9)))).andExpect(status().isNoContent());
-        verify(accounts).enable(target);
+        verify(accounts).enable(org.mockito.ArgumentMatchers.eq(target), any());
         when(rbac.listRoles(any())).thenReturn(List.of());
         mvc.perform(get("/api/v1/admin/role-matrix").header("Authorization", bearer(loggedInMinutesAgo(60))))
                 .andExpect(status().isOk());

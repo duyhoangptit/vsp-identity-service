@@ -45,9 +45,9 @@ public class AdminAccountController {
     @PostMapping("/{id}/enable")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void enable(@AuthenticationPrincipal Jwt jwt, @PathVariable("id") UUID userId) {
-        guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
+        UUID caller = guard.requireRecent(jwt, AdminPermissionGuard.USER_MANAGE);
         guard.requireStaffTarget(userId);
-        accounts.enable(userId);
+        accounts.enable(userId, caller);
     }
 
     public record DisableBody(@NotBlank @Size(max = 64) String reason) {

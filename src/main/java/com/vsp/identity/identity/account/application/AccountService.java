@@ -22,6 +22,7 @@ import com.vsp.identity.account.api.ContactsAccessedPayload;
 import com.vsp.identity.account.api.ContactsView;
 import com.vsp.identity.account.api.RegisterCustomerCommand;
 import com.vsp.identity.account.api.UserDisabledPayload;
+import com.vsp.identity.account.api.UserEnabledPayload;
 import com.vsp.identity.account.api.UserRegisteredPayload;
 import com.vsp.identity.account.domain.ConsentCatalogPort;
 import com.vsp.identity.account.domain.AccountStatus;
@@ -256,12 +257,16 @@ public class AccountService implements AccountApi {
     }
 
     @Override
-    public void enable(UUID userId) {
+    public void enable(UUID userId, UUID enabledBy) {
         unitOfWork.run(() -> {
             UserAccount account = repository.findById(userId)
                     .orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
-            account.enable();
+            if (!account.enable()) {
+                return;
+            }
             repository.save(account);
+            outbox.append(OutboxPort.OutboxMessage.of("UserAccount", userId.toString(), Topics.USER_ENABLED,
+                    "UserEnabled", new UserEnabledPayload(userId, enabledBy, clock.instant())));
         });
     }
 

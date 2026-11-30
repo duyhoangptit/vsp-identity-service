@@ -118,12 +118,15 @@ public final class UserAccount {
         disabledReason = reason;
     }
 
-    public void enable() {
+    /** @return {@code true} nếu tài khoản đang bị vô hiệu và vừa được kích hoạt lại */
+    public boolean enable() {
         ensureNotDeleted();
-        if (status == AccountStatus.DISABLED) {
-            status = AccountStatus.ACTIVE;
-            disabledReason = null;
+        if (status != AccountStatus.DISABLED) {
+            return false;
         }
+        status = AccountStatus.ACTIVE;
+        disabledReason = null;
+        return true;
     }
 
     /**

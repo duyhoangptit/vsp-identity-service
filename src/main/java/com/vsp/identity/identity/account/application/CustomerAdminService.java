@@ -127,8 +127,7 @@ public class CustomerAdminService implements CustomerAdminApi {
             throw new DomainException(IdentityError.VALIDATION_FAILED);
         }
         findCustomer(userId).orElseThrow(() -> new DomainException(IdentityError.NOT_FOUND));
-        // TODO(identity.user.enabled.v1): truyền actorUserId khi AccountApi.enable nhận enabledBy (spec mục 10.3).
-        accounts.enable(userId);
+        accounts.enable(userId, actorUserId);
     }
 
     private Optional<UserAccount> findCustomer(UUID userId) {
