@@ -84,6 +84,10 @@ class StaffBrokerServiceTest {
                 return links.containsValue(u);
             }
 
+            public List<String> providersOf(UUID u) {
+                return links.containsValue(u) ? List.of("AUTHENTIK") : List.of();
+            }
+
             public Optional<IdpConfigView> partnerIdpConfig(String t, String c) {
                 return Optional.empty();
             }

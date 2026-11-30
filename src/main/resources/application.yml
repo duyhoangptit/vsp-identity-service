@@ -115,6 +115,9 @@ identity:
     session-revoke-callers: ${IDENTITY_INTERNAL_SESSION_REVOKE_CALLERS:}
     introspect-callers: ${IDENTITY_INTERNAL_INTROSPECT_CALLERS:}
     authz-context-callers: ${IDENTITY_INTERNAL_AUTHZ_CONTEXT_CALLERS:}
+    # /internal/v1/customers/** (customer-service, spec customer-service mục 10.2). Môi trường thật đặt "customer".
+    customer-admin-callers: ${IDENTITY_INTERNAL_CUSTOMER_ADMIN_CALLERS:}
+    customer-lookup-rate-per-minute: 600
   outbox:
     poll-ms: 500
   # Job định kỳ (CLAUDE.md mục 3.4), chạy trong service. TODO(job-service): chuyển sang job-service (BC-19).

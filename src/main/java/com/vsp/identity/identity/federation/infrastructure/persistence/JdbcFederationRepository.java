@@ -93,6 +93,13 @@ public class JdbcFederationRepository implements FederationRepository {
     }
 
     @Override
+    public List<String> providersOf(UUID userId) {
+        return jdbc.sql("""
+                SELECT DISTINCT provider_code FROM identity.federated_identity WHERE user_id = :u ORDER BY provider_code
+                """).param("u", userId).query(String.class).list();
+    }
+
+    @Override
     public void unlinkAll(UUID userId) {
         jdbc.sql("DELETE FROM identity.federated_identity WHERE user_id = :u").param("u", userId).update();
     }

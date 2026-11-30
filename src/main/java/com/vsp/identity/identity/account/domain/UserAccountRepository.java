@@ -14,6 +14,9 @@ public interface UserAccountRepository {
     /** Id các tài khoản của realm ở trạng thái {@code status} (lọc danh bạ nhân viên). */
     java.util.Set<UUID> findIdsByStatus(int tenantId, String status);
 
+    /** Trạng thái của các tài khoản thuộc realm {@code tenantId} trong {@code ids}; id không có hoặc khác realm thì vắng. */
+    java.util.Map<UUID, AccountStatus> findStatuses(int tenantId, java.util.Collection<UUID> ids);
+
     Optional<UserAccount> findByIdentifier(int tenantId, IdentifierType type, byte[] valueHash);
 
     /**

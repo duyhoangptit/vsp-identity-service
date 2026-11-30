@@ -332,6 +332,19 @@ public final class Fakes {
         }
 
         @Override
+        public Map<UUID, com.vsp.identity.account.domain.AccountStatus> findStatuses(int tenantId,
+                                                                                       java.util.Collection<UUID> ids) {
+            Map<UUID, com.vsp.identity.account.domain.AccountStatus> result = new HashMap<>();
+            ids.forEach(id -> {
+                UserAccount a = byId.get(id);
+                if (a != null && a.tenantId() == tenantId) {
+                    result.put(id, a.status());
+                }
+            });
+            return result;
+        }
+
+        @Override
         public Runnable snapshot() {
             // Sao chép sâu: UserAccount đổi tại chỗ (anonymize), chụp tham chiếu thì rollback không khôi phục được.
             Map<UUID, UserAccount> copy = new HashMap<>();
@@ -993,6 +1006,12 @@ public final class Fakes {
         @Override
         public boolean isLinked(UUID userId, String providerCode) {
             return linksByUser.containsKey(userId);
+        }
+
+        /** Bản giả không lưu provider: mọi liên kết coi là {@code GOOGLE}. */
+        @Override
+        public List<String> providersOf(UUID userId) {
+            return linksByUser.containsKey(userId) ? List.of("GOOGLE") : List.of();
         }
 
         @Override

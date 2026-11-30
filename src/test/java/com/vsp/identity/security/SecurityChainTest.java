@@ -94,12 +94,14 @@ import com.vsp.identity.token.infrastructure.web.JwksController;
         com.vsp.identity.token.infrastructure.web.AdminSigningKeyController.class,
         com.vsp.identity.rbac.infrastructure.web.MeAuthzController.class,
         com.vsp.identity.session.infrastructure.web.AdminSessionsController.class,
-        com.vsp.identity.rbac.infrastructure.web.AdminRoleCatalogController.class})
+        com.vsp.identity.rbac.infrastructure.web.AdminRoleCatalogController.class,
+        com.vsp.identity.account.infrastructure.web.InternalCustomersController.class})
 @Import({IdentitySecurityConfig.class, ProblemExceptionHandler.class, SecurityChainTest.Beans.class})
 @org.springframework.test.context.TestPropertySource(properties = {
         "identity.internal.session-revoke-callers=fraud",
         "identity.internal.introspect-callers=api-gateway",
-        "identity.internal.authz-context-callers=booking,api-gateway"})
+        "identity.internal.authz-context-callers=booking,api-gateway",
+        "identity.internal.customer-admin-callers=customer"})
 class SecurityChainTest {
 
     static final String CUSTOMER_ISS = "http://localhost/t/ticket-customer";
@@ -156,6 +158,8 @@ class SecurityChainTest {
     AccountApi accounts;
     @MockitoBean
     RateLimiterPort limiter;
+    @MockitoBean
+    com.vsp.identity.account.api.CustomerAdminApi customerAdmin;
     @MockitoBean
     RbacApi rbac;
     @MockitoBean
@@ -451,6 +455,99 @@ class SecurityChainTest {
         mvc.perform(get("/internal/v1/users/" + uid + "/contacts").with(clientCert("CN=passenger")))
                 .andExpect(status().isTooManyRequests());
         verify(accounts, never()).contactsOf(any(), any());
+    }
+
+    // ---- /internal/v1/customers/** (mTLS, CN customer)
+
+    @Test
+    void customers_lookup_cho_customer_service() throws Exception {
+        when(limiter.tryAcquire(any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(true);
+        when(customerAdmin.lookupByPhone("+84912345678", "customer")).thenReturn(Optional.of(
+                new com.vsp.identity.account.api.CustomerAdminApi.CustomerStatus(uid, "ACTIVE")));
+
+        mvc.perform(post("/internal/v1/customers/lookup").with(clientCert("CN=customer"))
+                        .contentType("application/json").content("{\"phone\":\"+84912345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value(uid.toString()))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+    }
+
+    @Test
+    void customers_lookup_khong_thay_tra_404() throws Exception {
+        when(limiter.tryAcquire(any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(true);
+        when(customerAdmin.lookupByPhone(any(), any())).thenReturn(Optional.empty());
+
+        mvc.perform(post("/internal/v1/customers/lookup").with(clientCert("CN=customer"))
+                        .contentType("application/json").content("{\"phone\":\"+84912345678\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void customers_lookup_vuot_gioi_han_tra_429() throws Exception {
+        when(limiter.tryAcquire(any(), org.mockito.ArgumentMatchers.anyInt(), any())).thenReturn(false);
+
+        mvc.perform(post("/internal/v1/customers/lookup").with(clientCert("CN=customer"))
+                        .contentType("application/json").content("{\"phone\":\"+84912345678\"}"))
+                .andExpect(status().isTooManyRequests());
+        verify(customerAdmin, never()).lookupByPhone(any(), any());
+    }
+
+    @Test
+    void customers_status_va_chi_tiet() throws Exception {
+        when(customerAdmin.statuses(List.of(uid))).thenReturn(List.of(
+                new com.vsp.identity.account.api.CustomerAdminApi.CustomerStatus(uid, "DISABLED")));
+        when(customerAdmin.detail(uid, "customer")).thenReturn(Optional.of(
+                new com.vsp.identity.account.api.CustomerAdminApi.CustomerAccountDetail(uid, "ACTIVE", null,
+                        Instant.parse("2026-11-01T00:00:00Z"), null, "+84******678", null, List.of("GOOGLE"))));
+
+        mvc.perform(post("/internal/v1/customers/status").with(clientCert("CN=customer"))
+                        .contentType("application/json").content("{\"userIds\":[\"" + uid + "\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("DISABLED"));
+        mvc.perform(get("/internal/v1/customers/" + uid).with(clientCert("CN=customer")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phoneMasked").value("+84******678"))
+                .andExpect(jsonPath("$.federatedProviders[0]").value("GOOGLE"));
+    }
+
+    @Test
+    void customers_vo_hieu_va_kich_hoat_tra_204() throws Exception {
+        UUID agent = UUID.randomUUID();
+        mvc.perform(post("/internal/v1/customers/" + uid + "/disable").with(clientCert("CN=customer"))
+                        .contentType("application/json")
+                        .content("{\"reasonCode\":\"FRAUD\",\"actorUserId\":\"" + agent + "\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/internal/v1/customers/" + uid + "/enable").with(clientCert("CN=customer"))
+                        .contentType("application/json").content("{\"actorUserId\":\"" + agent + "\"}"))
+                .andExpect(status().isNoContent());
+        verify(customerAdmin).disable(uid, "FRAUD", agent);
+        verify(customerAdmin).enable(uid, agent);
+    }
+
+    @Test
+    void customers_thieu_nguoi_thao_tac_tra_422() throws Exception {
+        mvc.perform(post("/internal/v1/customers/" + uid + "/disable").with(clientCert("CN=customer"))
+                        .contentType("application/json").content("{\"reasonCode\":\"FRAUD\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        verify(customerAdmin, never()).disable(any(), any(), any());
+    }
+
+    @Test
+    void customers_service_khac_hoac_token_nguoi_dung_bi_chan() throws Exception {
+        mvc.perform(get("/internal/v1/customers/" + uid).with(clientCert("CN=passenger")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/internal/v1/customers/" + uid).with(clientCert("CN=pos")))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/internal/v1/customers/" + uid)).andExpect(status().isUnauthorized());
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        mvc.perform(post("/internal/v1/customers/" + uid + "/disable").header("Authorization", bearer(valid()))
+                        .contentType("application/json")
+                        .content("{\"reasonCode\":\"FRAUD\",\"actorUserId\":\"" + uid + "\"}"))
+                .andExpect(status().isForbidden());
+        verify(customerAdmin, never()).detail(any(), any());
+        verify(customerAdmin, never()).disable(any(), any(), any());
     }
 
     @Test

@@ -50,6 +50,11 @@ public class FederationService implements FederationApi {
     }
 
     @Override
+    public List<String> providersOf(UUID userId) {
+        return repository.providersOf(userId);
+    }
+
+    @Override
     public List<FederatedLinkView> listLinks(String tenantCode, String providerCode) {
         return repository.listLinks(tenants.requireByCode(tenantCode).id(), providerCode);
     }

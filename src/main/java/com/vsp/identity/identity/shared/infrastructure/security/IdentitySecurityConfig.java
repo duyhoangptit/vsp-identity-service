@@ -57,12 +57,14 @@ public class IdentitySecurityConfig {
             @Value("${identity.internal.contacts-callers:passenger}") List<String> contactsCallers,
             @Value("${identity.internal.session-revoke-callers:}") List<String> sessionRevokeCallers,
             @Value("${identity.internal.introspect-callers:}") List<String> introspectCallers,
-            @Value("${identity.internal.authz-context-callers:}") List<String> authzContextCallers) {
+            @Value("${identity.internal.authz-context-callers:}") List<String> authzContextCallers,
+            @Value("${identity.internal.customer-admin-callers:}") List<String> customerAdminCallers) {
         return new ServiceIdentity(Map.of(
                 ServiceIdentity.CONTACTS_READ, contactsCallers,
                 ServiceIdentity.SESSIONS_REVOKE, sessionRevokeCallers,
                 ServiceIdentity.TOKENS_INTROSPECT, introspectCallers,
-                ServiceIdentity.AUTHZ_READ, authzContextCallers));
+                ServiceIdentity.AUTHZ_READ, authzContextCallers,
+                ServiceIdentity.CUSTOMERS_ADMIN, customerAdminCallers));
     }
 
     @Bean
@@ -108,6 +110,11 @@ public class IdentitySecurityConfig {
                         .hasAuthority(ServiceIdentity.TOKENS_INTROSPECT)
                         .requestMatchers(HttpMethod.GET, "/internal/v1/users/*/authz-context")
                         .hasAuthority(ServiceIdentity.AUTHZ_READ)
+                        .requestMatchers(HttpMethod.GET, "/internal/v1/customers/*")
+                        .hasAuthority(ServiceIdentity.CUSTOMERS_ADMIN)
+                        .requestMatchers(HttpMethod.POST, "/internal/v1/customers/lookup", "/internal/v1/customers/status",
+                                "/internal/v1/customers/*/disable", "/internal/v1/customers/*/enable")
+                        .hasAuthority(ServiceIdentity.CUSTOMERS_ADMIN)
                         .requestMatchers("/internal/**").denyAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint(problems).accessDeniedHandler(problems))

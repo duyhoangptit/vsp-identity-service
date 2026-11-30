@@ -20,6 +20,7 @@ public final class ServiceIdentity implements UserDetailsService {
     static final String SESSIONS_REVOKE = "internal:sessions:revoke";
     static final String TOKENS_INTROSPECT = "internal:tokens:introspect";
     static final String AUTHZ_READ = "internal:authz:read";
+    static final String CUSTOMERS_ADMIN = "internal:customers:admin";
 
     /** Quyền → danh sách CN được phép. */
     private final Map<String, List<String>> callers;

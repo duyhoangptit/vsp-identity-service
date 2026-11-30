@@ -22,6 +22,9 @@ public interface FederationApi {
     /** Gỡ mọi liên kết IdP của người dùng (xoá dữ liệu theo NĐ13). Idempotent. Gọi trong transaction của use case. */
     void unlinkAll(UUID userId);
 
+    /** Mã provider (GOOGLE, APPLE, PARTNER_OIDC, ...) mà tài khoản đã liên kết, không trùng, sắp xếp. */
+    List<String> providersOf(UUID userId);
+
     /** Tài khoản đã gắn với một danh tính của IdP {@code providerCode} chưa. */
     boolean isLinked(UUID userId, String providerCode);
 

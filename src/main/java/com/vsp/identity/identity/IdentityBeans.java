@@ -299,6 +299,16 @@ public class IdentityBeans {
     }
 
     @Bean
+    com.vsp.identity.account.api.CustomerAdminApi customerAdminApi(
+            UserAccountRepository repository, com.vsp.identity.account.api.AccountApi accounts, TenantApi tenants,
+            PiiCipherPort cipher, FederationApi federation, OutboxPort outbox, UnitOfWorkPort uow, Clock clock,
+            @org.springframework.beans.factory.annotation.Value("${identity.customer-tenant:ticket-customer}")
+            String customerTenant) {
+        return new com.vsp.identity.account.application.CustomerAdminService(repository, accounts, tenants, cipher,
+                federation, outbox, uow, clock, customerTenant);
+    }
+
+    @Bean
     ConsentCatalogPort consentCatalog(IdentityProperties props, Clock clock) {
         var passenger = props.passenger();
         if (passenger != null && !passenger.consentCheckEnabled()) {

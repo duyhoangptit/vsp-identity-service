@@ -13,6 +13,8 @@ public final class Topics {
 
     public static final String USER_REGISTERED = "identity.user.registered.v1";
     public static final String CONTACTS_ACCESSED = "identity.contacts.accessed.v1";
+    /** customer-service tra cứu tài khoản khách qua {@code /internal/v1/customers} (lookup, detail). */
+    public static final String CUSTOMER_ACCESSED = "identity.customer.accessed.v1";
     public static final String CREDENTIAL_CHANGED = "identity.credential.changed.v1";
     public static final String USER_DISABLED = "identity.user.disabled.v1";
     public static final String USER_ERASED = "identity.user.erased.v1";

@@ -22,5 +22,7 @@ public interface FederationRepository {
 
     boolean isLinked(UUID userId, String providerCode);
 
+    List<String> providersOf(UUID userId);
+
     List<FederatedLinkView> listLinks(int tenantId, String providerCode);
 }

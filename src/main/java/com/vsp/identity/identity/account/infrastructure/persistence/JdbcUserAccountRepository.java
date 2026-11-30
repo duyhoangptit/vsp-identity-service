@@ -72,6 +72,20 @@ public class JdbcUserAccountRepository implements UserAccountRepository {
     }
 
     @Override
+    public java.util.Map<UUID, AccountStatus> findStatuses(int tenantId, java.util.Collection<UUID> ids) {
+        java.util.Map<UUID, AccountStatus> result = new java.util.HashMap<>();
+        if (ids.isEmpty()) {
+            return result;
+        }
+        jdbc.sql("SELECT id, status FROM identity.user_account WHERE tenant_id = :t AND id IN (:ids)")
+                .param("t", tenantId).param("ids", List.copyOf(ids))
+                .query((rs, n) -> result.put(rs.getObject("id", UUID.class),
+                        AccountStatus.valueOf(rs.getString("status"))))
+                .list();
+        return result;
+    }
+
+    @Override
     public Optional<UserAccount> findById(UUID id) {
         return jdbc.sql("SELECT * FROM identity.user_account WHERE id = :id").param("id", id)
                 .query((rs, n) -> map(rs)).optional();
