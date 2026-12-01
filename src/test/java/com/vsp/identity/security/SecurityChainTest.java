@@ -86,6 +86,7 @@ import com.vsp.identity.token.infrastructure.web.JwksController;
         com.vsp.identity.auth.infrastructure.web.MeIdentifiersController.class,
         com.vsp.identity.staffbroker.infrastructure.web.AdminStaffController.class,
         com.vsp.identity.staffbroker.infrastructure.web.StaffStepUpController.class,
+        com.vsp.identity.staffbroker.infrastructure.web.StaffPasswordController.class,
         com.vsp.identity.auth.infrastructure.web.SocialAuthController.class,
         com.vsp.identity.auth.infrastructure.web.PartnerOidcController.class,
         com.vsp.identity.auth.infrastructure.web.DeviceKeyController.class,
@@ -166,6 +167,8 @@ class SecurityChainTest {
     AppAccessApi appAccess;
     @MockitoBean
     com.vsp.identity.staffbroker.api.StaffBrokerApi broker;
+    @MockitoBean
+    com.vsp.identity.staffbroker.api.StaffPasswordAuthApi staffPassword;
     @MockitoBean
     com.vsp.identity.auth.api.IdentifierChangeApi identifierChange;
     @MockitoBean
@@ -886,6 +889,47 @@ class SecurityChainTest {
         mvc.perform(post("/api/v1/auth/password/reset").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"0912345678\",\"otp\":\"123456\",\"newPassword\":\"Mat-khau-moi-22\"}"))
                 .andExpect(status().isNoContent());
+    }
+
+    // ---- Mật khẩu nhân viên
+
+    @Test
+    void dang_nhap_mat_khau_nhan_vien_khong_can_token() throws Exception {
+        when(staffPassword.login(any())).thenReturn(com.vsp.identity.token.api.TokenPair.bearer("a", "r", 900));
+        mvc.perform(post("/backoffice/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .header("X-Forwarded-For", "9.9.9.9").header("X-Request-Id", "req-1")
+                .content("{\"employeeCode\":\"NV001\",\"password\":\"Mat-khau-dai-10\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").value("a"));
+        verify(staffPassword).login(org.mockito.ArgumentMatchers.argThat(c -> c.employeeCode().equals("NV001")
+                && c.password().equals("Mat-khau-dai-10") && c.channel() == null && "9.9.9.9".equals(c.ipAddress())
+                && "req-1".equals(c.requestId())));
+    }
+
+    @Test
+    void dang_nhap_mat_khau_thieu_truong_tra_4222() throws Exception {
+        mvc.perform(post("/backoffice/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDN-4222"));
+        verify(staffPassword, never()).login(any());
+    }
+
+    @Test
+    void step_up_mat_khau_can_token() throws Exception {
+        mvc.perform(post("/backoffice/v1/auth/step-up/password").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"password\":\"Mat-khau-dai-10\"}"))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("IDN-4010"));
+        verify(staffPassword, never()).stepUp(any(), any(), any());
+    }
+
+    @Test
+    void step_up_mat_khau_dung_token_nhan_vien() throws Exception {
+        Instant now = Instant.now();
+        String staff = token("ticket-staff", STAFF_ISS, "ticket-platform", now.minusSeconds(5), now.plusSeconds(900),
+                keys.activeKey("ticket-staff"));
+        when(staffPassword.stepUp(sid, uid, "Mat-khau-dai-10"))
+                .thenReturn(com.vsp.identity.token.api.TokenPair.bearer("a2", "r2", 900));
+        mvc.perform(post("/backoffice/v1/auth/step-up/password").header("Authorization", bearer(staff))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"Mat-khau-dai-10\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").value("a2"));
     }
 
     // ---- SSO nhân viên (công khai, bảo vệ bằng state/PKCE/chữ ký)

@@ -1,5 +1,6 @@
 package com.vsp.identity.auth.infrastructure.web;
 
+import com.vsp.identity.shared.infrastructure.web.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;

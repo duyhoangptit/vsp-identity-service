@@ -143,6 +143,10 @@ identity:
       anonymize-after: 365d
       batch-size: 5000
       max-batches: 200
+  staff-password:
+    # Coi đăng nhập mật khẩu nhân viên như đã MFA (kích hoạt vai trò chờ MFA). CHỈ bật ở máy dev (application-local).
+    # Bật/tắt chính phương thức này nằm ở policy realm nhân viên (password.enabled), không ở đây.
+    counts-as-mfa: false
   sso:
     reconcile:                   # identity_staff_reconcile: vô hiệu nhân viên authentik đã khoá hoặc xoá
       enabled: ${IDENTITY_SSO_RECONCILE_ENABLED:false}

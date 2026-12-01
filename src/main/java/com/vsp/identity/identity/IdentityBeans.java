@@ -702,6 +702,26 @@ public class IdentityBeans {
                 tenants, policies, oidc, store, profiles, groupMappings, cipher, outbox, uow, clock);
     }
 
+    /**
+     * {@code counts-as-mfa}: coi đăng nhập mật khẩu nhân viên như đã MFA (kích hoạt vai trò chờ MFA, {@code acr=2}).
+     * CHỈ bật ở máy dev ({@code application-local.yml}).
+     */
+    @Bean
+    com.vsp.identity.staffbroker.api.StaffPasswordAuthApi staffPasswordAuthApi(
+            @Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
+            @Value("${identity.staff-password.counts-as-mfa:false}") boolean countsAsMfa,
+            StaffProfileRepository profiles, CredentialApi credentials, AccountApi accounts, RbacApi rbac,
+            SessionApi sessions, TokenApi tokens, TenantApi tenants, PolicyApi policies, RateLimiterPort rateLimiter,
+            OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+        if (countsAsMfa) {
+            org.slf4j.LoggerFactory.getLogger(IdentityBeans.class).warn(
+                    "identity.staff-password.counts-as-mfa=true: đăng nhập mật khẩu nhân viên được coi như MFA, chỉ dùng ở máy dev");
+        }
+        return new com.vsp.identity.staffbroker.application.StaffPasswordAuthService(staffTenant, countsAsMfa,
+                profiles, credentials, accounts, rbac, sessions, tokens, tenants, policies, rateLimiter, outbox, uow,
+                clock);
+    }
+
     @Bean
     StaffDirectoryApi staffDirectoryApi(@Value("${identity.staff-tenant:ticket-staff}") String staffTenant,
                                         StaffProfileRepository profiles, AccountApi accounts, RbacApi rbac,

@@ -1,4 +1,4 @@
-package com.vsp.identity.auth.infrastructure.web;
+package com.vsp.identity.shared.infrastructure.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

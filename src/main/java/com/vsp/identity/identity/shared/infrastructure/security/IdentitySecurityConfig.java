@@ -99,6 +99,7 @@ public class IdentitySecurityConfig {
                                 "/api/v1/auth/device-key/login").permitAll()
                         .requestMatchers("/t/*/.well-known/jwks.json").permitAll()
                         .requestMatchers("/backoffice/v1/auth/sso/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/backoffice/v1/auth/login").permitAll()
                         // TODO: chuyển actuator sang cổng quản trị riêng; prometheus hiện mở như trước khi có security.
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
