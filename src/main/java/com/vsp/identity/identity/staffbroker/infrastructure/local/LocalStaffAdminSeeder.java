@@ -1,4 +1,4 @@
-package com.vsp.identity;
+package com.vsp.identity.staffbroker.infrastructure.local;
 
 import java.util.UUID;
 import org.slf4j.Logger;

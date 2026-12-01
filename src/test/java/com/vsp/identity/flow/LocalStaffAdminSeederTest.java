@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import com.vsp.identity.LocalStaffAdminSeeder;
+import com.vsp.identity.staffbroker.infrastructure.local.LocalStaffAdminSeeder;
 import com.vsp.identity.federation.api.FederationApi;
 import com.vsp.identity.rbac.api.RbacApi;
 import com.vsp.identity.staffbroker.application.StaffDirectoryService;
