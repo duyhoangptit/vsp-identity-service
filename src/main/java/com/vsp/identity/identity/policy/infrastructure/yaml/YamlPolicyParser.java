@@ -37,6 +37,7 @@ public class YamlPolicyParser implements PolicyParserPort {
         Map<String, Object> stepUp = section(root, "stepUp");
         Map<String, Object> roles = section(root, "roles");
         Map<String, Object> sso = section(root, "sso");
+        Map<String, Object> password = section(root, "password");
 
         int maxActive = integer(session, "maxActivePerUser", "session.maxActivePerUser",
                 base.session().maxActivePerUser());
@@ -71,11 +72,14 @@ public class YamlPolicyParser implements PolicyParserPort {
         }
         boolean jit = bool(sso, "jitProvision", "sso.jitProvision", base.sso().jitProvision());
 
+        boolean passwordEnabled = bool(password, "enabled", "password.enabled", base.password().enabled());
+
         Map<String, List<String>> partnerScopes = root.containsKey("partnerChannels")
                 ? partnerScopes(map(root.get("partnerChannels"), "partnerChannels")) : base.partnerScopes();
 
         return new TenantPolicy(version, sessionPolicy, new TenantPolicy.Mfa(triggers), new TenantPolicy.StepUp(maxAge),
-                new TenantPolicy.Roles(deadline, fourEyes), new TenantPolicy.Sso(requireAmr, jit), partnerScopes);
+                new TenantPolicy.Roles(deadline, fourEyes), new TenantPolicy.Sso(requireAmr, jit),
+                new TenantPolicy.Password(passwordEnabled), partnerScopes);
     }
 
     private static Map<String, Object> load(String yaml) {

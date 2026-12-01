@@ -129,4 +129,32 @@ class YamlPolicyParserTest {
         assertThatThrownBy(() -> parser.parse("x: !!java.io.File [/tmp]", 1, TenantPolicy.defaults("STAFF")))
                 .isInstanceOf(PolicyFormatException.class);
     }
+
+    @Test
+    void doc_password_enabled_true() {
+        TenantPolicy policy = parser.parse("password:\n  enabled: true\n", 2, TenantPolicy.defaults("STAFF"));
+
+        assertThat(policy.password().enabled()).isTrue();
+    }
+
+    @Test
+    void thieu_khoi_password_thi_tat() {
+        TenantPolicy policy = parser.parse("sso:\n  jitProvision: true\n", 2, TenantPolicy.defaults("STAFF"));
+
+        assertThat(policy.password().enabled()).isFalse();
+    }
+
+    @Test
+    void khoi_password_cua_realm_khach_bo_qua_khoa_khac() {
+        TenantPolicy policy = parser.parse("password:\n  minLength: 10\n  algorithm: ARGON2ID\n", 2,
+                TenantPolicy.defaults("CUSTOMER"));
+
+        assertThat(policy.password().enabled()).isFalse();
+    }
+
+    @Test
+    void password_enabled_sai_kieu_bao_loi() {
+        assertThatThrownBy(() -> parser.parse("password:\n  enabled: \"co\"\n", 2, TenantPolicy.defaults("STAFF")))
+                .isInstanceOf(PolicyFormatException.class).hasMessageContaining("password.enabled");
+    }
 }
