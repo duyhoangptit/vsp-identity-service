@@ -130,7 +130,27 @@ public class StaffPasswordAuthService implements StaffPasswordAuthApi {
 
     @Override
     public TokenPair stepUp(UUID sessionId, UUID userId, String password) {
-        throw new UnsupportedOperationException();
+        requirePasswordEnabled();
+        SessionView session = sessions.findActive(sessionId)
+                .orElseThrow(() -> new DomainException(IdentityError.SESSION_REVOKED));
+        TenantView tenant = tenants.requireByCode(staffTenant);
+        if (!session.userId().equals(userId) || session.tenantId() != tenant.id()) {
+            throw new DomainException(IdentityError.FORBIDDEN);
+        }
+        if (password == null || !credentials.verify(userId, password)) {
+            throw new DomainException(IdentityError.STEP_UP_FAILED);
+        }
+        unitOfWork.run(() -> {
+            if (!sessions.reauthenticate(sessionId)) {
+                throw new DomainException(IdentityError.SESSION_REVOKED);
+            }
+            outbox.append(OutboxPort.OutboxMessage.of("AuthSession", sessionId.toString(), Topics.LOGIN_SUCCEEDED,
+                    "LoginSucceeded", new LoginSucceededPayload(userId, sessionId, tenant.code(), session.channel(),
+                            METHOD, null, clock.instant())));
+        });
+        SessionView refreshed = sessions.findActive(sessionId)
+                .orElseThrow(() -> new DomainException(IdentityError.SESSION_REVOKED));
+        return tokens.issue(refreshed, acr());
     }
 
     private TenantPolicy requirePasswordEnabled() {

@@ -6,6 +6,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import com.vsp.identity.auth.api.LoginFailedPayload;
 import com.vsp.identity.auth.api.LoginSucceededPayload;
 import com.vsp.identity.rbac.api.RbacApi;
+import com.vsp.identity.session.api.OpenSessionCommand;
 import com.vsp.identity.session.api.SessionView;
 import com.vsp.identity.shared.kernel.DomainException;
 import com.vsp.identity.shared.kernel.IdentityError;
@@ -182,5 +185,78 @@ class StaffPasswordAuthServiceTest {
     @Test
     void lenh_dang_nhap_khong_lo_ma_va_mat_khau_khi_in() {
         assertThat(login("NV001", PASSWORD).toString()).doesNotContain("NV001").doesNotContain(PASSWORD);
+    }
+
+    // ---- step-up bằng mật khẩu
+
+    private SessionView loggedIn(StaffPasswordAuthService svc, UUID userId) {
+        svc.login(login("NV001", PASSWORD));
+        return w.sessions.listActive(userId).getFirst();
+    }
+
+    @Test
+    void step_up_dung_mat_khau_day_auth_time() {
+        enablePassword();
+        UUID userId = staff("NV001", PASSWORD, true);
+        var svc = service(false);
+        SessionView session = loggedIn(svc, userId);
+        w.clock.advance(Duration.ofMinutes(20));
+        Instant now = w.clock.instant();
+
+        TokenPair tokens = svc.stepUp(session.id(), userId, PASSWORD);
+
+        assertThat(tokens).isNotNull();
+        assertThat(w.sessions.findActive(session.id()).orElseThrow().authenticatedAt()).isEqualTo(now);
+        assertThat(messages(Topics.LOGIN_SUCCEEDED)).hasSize(2).last()
+                .satisfies(m -> assertThat(((LoginSucceededPayload) m.payload()).method()).isEqualTo("pwd"));
+    }
+
+    @Test
+    void step_up_sai_mat_khau_4014() {
+        enablePassword();
+        UUID userId = staff("NV001", PASSWORD, true);
+        var svc = service(false);
+        SessionView session = loggedIn(svc, userId);
+        Instant before = session.authenticatedAt();
+        w.clock.advance(Duration.ofMinutes(20));
+
+        assertThat(errorOf(() -> svc.stepUp(session.id(), userId, "Sai-mat-khau-1")))
+                .isEqualTo(IdentityError.STEP_UP_FAILED);
+        assertThat(w.sessions.findActive(session.id()).orElseThrow().authenticatedAt()).isEqualTo(before);
+    }
+
+    @Test
+    void step_up_phien_khong_phai_nhan_vien_bi_cam() {
+        enablePassword();
+        UUID userId = staff("NV001", PASSWORD, true);
+        int otherTenant = w.tenants.requireByCode("STAFF").id();
+        SessionView other = w.sessions.open(new OpenSessionCommand(userId, otherTenant, "WEB", null, List.of("otp"), 1,
+                Duration.ofHours(1)));
+        Instant before = other.authenticatedAt();
+        w.clock.advance(Duration.ofMinutes(20));
+
+        assertThat(errorOf(() -> service(false).stepUp(other.id(), userId, PASSWORD))).isEqualTo(IdentityError.FORBIDDEN);
+        assertThat(w.sessions.findActive(other.id()).orElseThrow().authenticatedAt()).isEqualTo(before);
+    }
+
+    @Test
+    void step_up_phien_cua_nguoi_khac_bi_cam() {
+        enablePassword();
+        UUID userId = staff("NV001", PASSWORD, true);
+        UUID otherUser = staff("NV002", PASSWORD, true);
+        var svc = service(false);
+        SessionView session = loggedIn(svc, userId);
+
+        assertThat(errorOf(() -> svc.stepUp(session.id(), otherUser, PASSWORD))).isEqualTo(IdentityError.FORBIDDEN);
+    }
+
+    @Test
+    void step_up_khi_password_tat_thi_4031() {
+        UUID userId = staff("NV001", PASSWORD, true);
+        SessionView session = w.sessions.open(new OpenSessionCommand(userId, w.tenants.requireByCode(TENANT).id(), "BO",
+                null, List.of("pwd"), 1, Duration.ofHours(8)));
+
+        assertThat(errorOf(() -> service(false).stepUp(session.id(), userId, PASSWORD)))
+                .isEqualTo(IdentityError.FORBIDDEN);
     }
 }
