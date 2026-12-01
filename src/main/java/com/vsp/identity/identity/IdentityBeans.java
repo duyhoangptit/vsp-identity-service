@@ -703,6 +703,21 @@ public class IdentityBeans {
     }
 
     /**
+     * CHỈ máy dev: seed nhân viên admin có mật khẩu khi khai {@code IDENTITY_SEED_STAFF_ADMIN_CODE},
+     * {@code _NAME}, {@code _PASSWORD} (xem {@link LocalStaffAdminSeeder}).
+     */
+    @Bean
+    @org.springframework.context.annotation.Profile("local")
+    @ConditionalOnProperty("identity.seed.staff-admin.code")
+    LocalStaffAdminSeeder localStaffAdminSeeder(StaffProfileRepository profiles, StaffDirectoryApi directory,
+                                                AccountApi accounts, CredentialApi credentials, UnitOfWorkPort uow,
+                                                @Value("${identity.seed.staff-admin.code}") String code,
+                                                @Value("${identity.seed.staff-admin.name:Quản trị local}") String name,
+                                                @Value("${identity.seed.staff-admin.password}") String password) {
+        return new LocalStaffAdminSeeder(profiles, directory, accounts, credentials, uow, code, name, password);
+    }
+
+    /**
      * {@code counts-as-mfa}: coi đăng nhập mật khẩu nhân viên như đã MFA (kích hoạt vai trò chờ MFA, {@code acr=2}).
      * CHỈ bật ở máy dev ({@code application-local.yml}).
      */
