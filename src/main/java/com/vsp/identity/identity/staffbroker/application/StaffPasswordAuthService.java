@@ -137,6 +137,10 @@ public class StaffPasswordAuthService implements StaffPasswordAuthApi {
         if (!session.userId().equals(userId) || session.tenantId() != tenant.id()) {
             throw new DomainException(IdentityError.FORBIDDEN);
         }
+        // Chỉ cho phiên mở bằng mật khẩu: phiên SSO phải xác thực lại ở IdP (MFA), không được hạ xuống mật khẩu.
+        if (!session.authMethods().contains(METHOD)) {
+            throw new DomainException(IdentityError.FORBIDDEN, "Phiên này xác thực lại qua SSO");
+        }
         if (password == null || !credentials.verify(userId, password)) {
             throw new DomainException(IdentityError.STEP_UP_FAILED);
         }

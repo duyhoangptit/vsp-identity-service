@@ -259,4 +259,17 @@ class StaffPasswordAuthServiceTest {
         assertThat(errorOf(() -> service(false).stepUp(session.id(), userId, PASSWORD)))
                 .isEqualTo(IdentityError.FORBIDDEN);
     }
+
+    @Test
+    void step_up_mat_khau_khong_nhan_phien_sso() {
+        enablePassword();
+        UUID userId = staff("NV001", PASSWORD, true);
+        SessionView sso = w.sessions.open(new OpenSessionCommand(userId, w.tenants.requireByCode(TENANT).id(), "BO",
+                null, List.of("fed", "mfa"), 2, Duration.ofHours(8)));
+        Instant before = sso.authenticatedAt();
+        w.clock.advance(Duration.ofMinutes(20));
+
+        assertThat(errorOf(() -> service(false).stepUp(sso.id(), userId, PASSWORD))).isEqualTo(IdentityError.FORBIDDEN);
+        assertThat(w.sessions.findActive(sso.id()).orElseThrow().authenticatedAt()).isEqualTo(before);
+    }
 }

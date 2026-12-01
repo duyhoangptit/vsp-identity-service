@@ -727,7 +727,9 @@ public class IdentityBeans {
             @Value("${identity.staff-password.counts-as-mfa:false}") boolean countsAsMfa,
             StaffProfileRepository profiles, CredentialApi credentials, AccountApi accounts, RbacApi rbac,
             SessionApi sessions, TokenApi tokens, TenantApi tenants, PolicyApi policies, RateLimiterPort rateLimiter,
-            OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
+            OutboxPort outbox, UnitOfWorkPort uow, Clock clock, org.springframework.core.env.Environment environment) {
+        com.vsp.identity.shared.infrastructure.config.LocalOnlyFlag.require("identity.staff-password.counts-as-mfa",
+                countsAsMfa, environment);
         if (countsAsMfa) {
             org.slf4j.LoggerFactory.getLogger(IdentityBeans.class).warn(
                     "identity.staff-password.counts-as-mfa=true: đăng nhập mật khẩu nhân viên được coi như MFA, chỉ dùng ở máy dev");
