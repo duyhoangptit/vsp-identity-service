@@ -23,7 +23,9 @@ import org.springframework.web.client.RestClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -183,7 +185,13 @@ import com.vsp.identity.token.infrastructure.redis.RedisRefreshTokenStore;
 @Configuration
 public class IdentityBeans {
 
+    /**
+     * Real time for security (tokens, OTP, sessions, SSO, rate limits, caches, ULIDs). Business timestamps that should
+     * follow the VSP system clock in test environments inject {@code @Qualifier("businessClock")} instead
+     * ({@code shared.infrastructure.time.ClockConfig}).
+     */
     @Bean
+    @Primary
     Clock clock() {
         return Clock.systemUTC();
     }
@@ -245,8 +253,9 @@ public class IdentityBeans {
 
     @Bean
     PolicyAdminApi policyAdminApi(TenantPolicyRepository repository, PolicyParserPort parser, TenantApi tenants,
-                                  PolicyQueryService policies, OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
-        return new PolicyAdminService(repository, parser, tenants, policies, outbox, uow, clock);
+                                  PolicyQueryService policies, OutboxPort outbox, UnitOfWorkPort uow,
+                                  @Qualifier("businessClock") Clock businessClock) {
+        return new PolicyAdminService(repository, parser, tenants, policies, outbox, uow, businessClock);
     }
 
     // ---- account
@@ -258,8 +267,10 @@ public class IdentityBeans {
     @Bean
     AccountErasureApi accountErasureApi(UserAccountRepository repository, CredentialApi credentials,
                                         FederationApi federation, SessionApi sessions, DeviceApi devices,
-                                        OutboxPort outbox, UnitOfWorkPort uow, Clock clock) {
-        return new AccountErasureService(repository, credentials, federation, sessions, devices, outbox, uow, clock);
+                                        OutboxPort outbox, UnitOfWorkPort uow,
+                                        @Qualifier("businessClock") Clock businessClock) {
+        return new AccountErasureService(repository, credentials, federation, sessions, devices, outbox, uow,
+                businessClock);
     }
 
     // TODO(deployment-profile): consumer này thuộc identity-admin (mục 3.1).
@@ -301,11 +312,12 @@ public class IdentityBeans {
     @Bean
     com.vsp.identity.account.api.CustomerAdminApi customerAdminApi(
             UserAccountRepository repository, com.vsp.identity.account.api.AccountApi accounts, TenantApi tenants,
-            PiiCipherPort cipher, FederationApi federation, OutboxPort outbox, UnitOfWorkPort uow, Clock clock,
+            PiiCipherPort cipher, FederationApi federation, OutboxPort outbox, UnitOfWorkPort uow,
+            @Qualifier("businessClock") Clock businessClock,
             @org.springframework.beans.factory.annotation.Value("${identity.customer-tenant:ticket-customer}")
             String customerTenant) {
         return new com.vsp.identity.account.application.CustomerAdminService(repository, accounts, tenants, cipher,
-                federation, outbox, uow, clock, customerTenant);
+                federation, outbox, uow, businessClock, customerTenant);
     }
 
     @Bean
