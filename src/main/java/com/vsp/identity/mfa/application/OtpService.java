@@ -1,6 +1,5 @@
 package com.vsp.identity.mfa.application;
 
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;

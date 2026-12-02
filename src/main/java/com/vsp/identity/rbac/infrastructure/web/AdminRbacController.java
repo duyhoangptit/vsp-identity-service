@@ -33,8 +33,6 @@ import com.vsp.identity.rbac.api.RbacApi;
 import com.vsp.identity.rbac.api.RecertificationDueView;
 import com.vsp.identity.rbac.api.RoleView;
 import com.vsp.identity.shared.infrastructure.security.AdminPermissionGuard;
-import com.vsp.identity.shared.kernel.DomainException;
-import com.vsp.identity.shared.kernel.IdentityError;
 
 /**
  * Quản trị vai trò của realm nhân viên (CLAUDE.md mục 8.2). Quyền kiểm theo vai trò hiện hành của người gọi

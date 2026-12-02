@@ -14,7 +14,6 @@ import com.vsp.identity.auth.api.RequestOtpCommand;
 import com.vsp.identity.shared.kernel.DomainException;
 import com.vsp.identity.shared.kernel.IdentityError;
 import com.vsp.identity.shared.kernel.Topics;
-import com.vsp.identity.support.Fakes;
 import com.vsp.identity.support.Wiring;
 
 class RegistrationConsentTest {

@@ -21,7 +21,7 @@ import com.vsp.identity.policy.api.TenantView;
 import com.vsp.identity.rbac.api.RoleChangedPayload;
 import com.vsp.identity.rbac.api.RoleDetailView;
 import com.vsp.identity.rbac.api.RoleDraft;
-import java.util.ArrayList;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.TreeMap;

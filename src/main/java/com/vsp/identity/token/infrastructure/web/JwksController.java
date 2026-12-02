@@ -1,6 +1,5 @@
 package com.vsp.identity.token.infrastructure.web;
 
-import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import java.time.Duration;
 import java.util.ArrayList;

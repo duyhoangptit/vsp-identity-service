@@ -2,7 +2,6 @@ package com.vsp.identity.session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import com.vsp.identity.auth.api.OtpLoginCommand;
