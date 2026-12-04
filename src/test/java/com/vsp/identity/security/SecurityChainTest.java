@@ -94,6 +94,7 @@ import com.vsp.identity.token.infrastructure.web.JwksController;
         com.vsp.identity.policy.infrastructure.web.AdminPolicyController.class,
         com.vsp.identity.token.infrastructure.web.AdminSigningKeyController.class,
         com.vsp.identity.rbac.infrastructure.web.MeAuthzController.class,
+        com.vsp.identity.staffbroker.infrastructure.web.MeStaffProfileController.class,
         com.vsp.identity.session.infrastructure.web.AdminSessionsController.class,
         com.vsp.identity.rbac.infrastructure.web.AdminRoleCatalogController.class,
         com.vsp.identity.account.infrastructure.web.InternalCustomersController.class})
@@ -1923,5 +1924,41 @@ class SecurityChainTest {
     @Test
     void me_authz_khong_token_tra_401() throws Exception {
         mvc.perform(get("/api/v1/me/authz").param("app", "notification")).andExpect(status().isUnauthorized());
+    }
+
+    // ---- GET /api/v1/me/staff-profile
+
+    @Test
+    void me_staff_profile_tra_ten_da_giai_ma() throws Exception {
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        when(staffRefs.ref(uid)).thenReturn(ref(uid, "NV001", "Nguyễn Văn A"));
+        mvc.perform(get("/api/v1/me/staff-profile").header("Authorization", bearer(staffToken())))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.userId").value(uid.toString()))
+                .andExpect(jsonPath("$.employeeCode").value("NV001"))
+                .andExpect(jsonPath("$.displayName").value("Nguyễn Văn A"));
+    }
+
+    @Test
+    void me_staff_profile_khong_co_ho_so_tra_404() throws Exception {
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        when(staffRefs.ref(uid)).thenReturn(null);
+        mvc.perform(get("/api/v1/me/staff-profile").header("Authorization", bearer(staffToken())))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void me_staff_profile_token_khach_tra_403() throws Exception {
+        when(sessions.findActive(sid)).thenReturn(Optional.of(view(sid, uid, Instant.now())));
+        mvc.perform(get("/api/v1/me/staff-profile").header("Authorization", bearer(valid())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("IDN-4031"));
+        verify(staffRefs, never()).ref(any());
+    }
+
+    @Test
+    void me_staff_profile_khong_token_tra_401() throws Exception {
+        mvc.perform(get("/api/v1/me/staff-profile")).andExpect(status().isUnauthorized());
     }
 }
