@@ -332,7 +332,9 @@ public class IdentityBeans {
             var factory = new SimpleClientHttpRequestFactory();
             factory.setConnectTimeout(Duration.ofSeconds(1));
             factory.setReadTimeout(Duration.ofSeconds(2));
-            RestClient client = RestClient.builder().baseUrl(customer.baseUrl()).requestFactory(factory).build();
+            RestClient client = RestClient.builder().baseUrl(customer.baseUrl()).requestFactory(factory)
+                    .requestInterceptor(com.vsp.identity.shared.infrastructure.web.TraceIdFilter.propagation())
+                    .build();
             return new CachingConsentCatalog(new HttpConsentCatalog(client), clock, Duration.ofMinutes(5),
                     Duration.ofHours(1));
         }
